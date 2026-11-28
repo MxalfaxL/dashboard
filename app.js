@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-23';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-23';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-23';
+import * as M from './motore.js?v=2026.11.28-24';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-24';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-24';
 
-const VERSIONE_APP = '2026.11.28-23';
+const VERSIONE_APP = '2026.11.28-24';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -899,8 +899,9 @@ function aggiornaFoglioVoce() {
   $('#vInseritaBlocco').hidden = !comm(bozza.committente)?.conInserimento;
   $('#vContattoCampo').hidden = !scelto?.rigaPerAttivita && !$('#vContatto').value;
   const modelli = scelto?.attivitaStandard || [];
-  $('#vModelliBlocco').hidden = !modelli.length;
-  $('#vModelli').innerHTML = modelli.map(m => `<button type="button" class="chip" data-az="v-modello">${esc(m)}</button>`).join('');
+  $('#vModelliBlocco').hidden = !modelli.length && !scelto?.rigaPerAttivita;
+  $('#vModelli').innerHTML = modelli.map(m => `<button type="button" class="chip" data-az="v-modello">${esc(m)}</button>`).join('')
+    + `<button type="button" class="chip tratto" data-az="v-modello-nuovo" title="Scrivi l'attività qui sotto, poi tocca qui per tenerla nell'elenco">${ic('piu')}Aggiungi all'elenco</button>`;
   aggiornaAnteprima(); aggiornaSuggeriti();
   if (SOLO) {
     const delGiorno = M.voci(stato, { dal: bozza.data, al: bozza.data });
@@ -1275,6 +1276,13 @@ const AZIONI = {
     ui.f.daInserire = M.daInserire(stato).length > 0; disegna();
     avvisa(`${elenco.length} attività segnate come inserite`, { nome: 'Annulla', fai: () => { elenco.forEach(v => salva('voci', { ...stato.voci[v.id], inserita: false })); disegna(); } }); },
   'v-inserita': b => { bozza.inserita = !commuta(b); },
+  'v-modello-nuovo': () => {
+    const testo = $('#vDescr').value.trim(), p = prog(bozza.progetto), elenco = p?.attivitaStandard || [];
+    if (!p) return;
+    if (!testo) { $('#vDescr').focus(); return avvisa('Scrivi prima l\'attività nel campo qui sotto'); }
+    if (elenco.some(x => x.toLowerCase() === testo.toLowerCase())) return avvisa('È già nell\'elenco');
+    salva('progetti', { ...p, attivitaStandard: [...elenco, testo] }); aggiornaFoglioVoce(); avvisa(`«${testo}» aggiunta alle attività standard`);
+  },
   'v-modello': b => { $('#vDescr').value = b.textContent; $('#vOre').value || $('#vOre').focus(); },
   'vedi-senza-ore': () => { ui.f = { ...ui.f, senzaOre: true, committente: '', progetto: '', testo: '' }; vai('attivita'); },
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
