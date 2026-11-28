@@ -3,10 +3,11 @@
 
    Stato:
      committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket, ordine, t} }
-     progetti    { id: {id, committente, nome, dettaglio, tipo: 'ore'|'fisso', tariffa, tariffaFormazione,
-                        importo, monteOre, monteDal, attivo, finito, tranche: [{id, importo, data, pagata, nota}],
-                        note, t} }
-     voci        { id: {id, data, progetto, ore, formazione, importo, descr, ticket, note, t} }
+     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo,
+                        lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
+                 Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
+                 prezzo fisso (`lavori`). Una voce con `lavoro` va su quel lavoro, senza va a ore.
+     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, note, t} }
                  (ore 0 senza importo = attività registrata ma con le ore ancora da inserire)
      fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, mese, progetto,
                         pagata, dataPagamento, note, t} }
@@ -158,9 +159,17 @@ export function nuovoCommittente(stato, nome, extra = {}) {
   };
 }
 export const nuovoProgetto = (committente, nome, extra = {}) => ({
-  id: nuovoId('p'), committente, nome: nome.trim(), dettaglio: '', tipo: 'ore', tariffa: null, tariffaFormazione: null,
-  importo: null, monteOre: null, monteDal: null, attivo: true, finito: false, tranche: [], note: '', ...extra,
+  id: nuovoId('p'), committente, nome: nome.trim(), dettaglio: '', tariffa: null, tariffaFormazione: null,
+  monteOre: null, monteDal: null, attivo: true, lavori: [], note: '', ...extra,
 });
+export const nuovoLavoro = (nome = '', extra = {}) => ({ id: nuovoId('l'), nome: nome.trim(), importo: null, finito: false, tranche: [], ...extra });
+
+/* I lavori a prezzo fisso di un progetto. (Un progetto vecchio stile, tutto a prezzo fisso, vale come un lavoro solo.) */
+export const lavoriDi = p => p?.lavori?.length ? p.lavori
+  : p?.tipo === 'fisso' ? [{ id: 'fisso', nome: p.dettaglio || 'Prezzo fisso', importo: p.importo, finito: !!p.finito, tranche: p.tranche || [] }] : [];
+export const lavoroDi = (p, id) => lavoriDi(p).find(l => l.id === id) || null;
+/* Su quale lavoro va una voce: quello indicato, se esiste ancora; null = assistenza a ore. */
+export const lavoroDellaVoce = (p, v) => (v.lavoro ? lavoroDi(p, v.lavoro) : null) || (p?.tipo === 'fisso' ? lavoriDi(p)[0] : null);
 
 export const etichettaProgetto = p => p ? (p.dettaglio ? `${p.nome} · ${p.dettaglio}` : p.nome) : '—';
 
@@ -173,12 +182,12 @@ export function tariffaDi(stato, progetto, formazione = false) {
   return progetto?.tariffaFormazione ?? (progetto?.tariffa != null ? progetto.tariffa : (c.tariffaFormazione ?? base));
 }
 
-/* Quanto vale una voce: l'importo a corpo se indicato; zero se il progetto è a prezzo fisso
+/* Quanto vale una voce: l'importo a corpo se indicato; zero se è su un lavoro a prezzo fisso
    (lì si incassa l'importo pattuito, non le ore); altrimenti ore per tariffa. */
 export function valoreVoce(stato, v) {
   if (v.importo != null) return v.importo;
   const p = stato.progetti[v.progetto];
-  if (!esiste(p) || p.tipo === 'fisso') return 0;
+  if (!esiste(p) || lavoroDellaVoce(p, v)) return 0;
   return arrotonda((v.ore || 0) * tariffaDi(stato, p, v.formazione));
 }
 
@@ -256,27 +265,42 @@ export function descrizioniUsate(stato, progetto, quante = 6) {
   return [...conta.entries()].sort((a, b) => b[1] - a[1]).slice(0, quante).map(x => x[0]);
 }
 
-/* ---------- prezzo fisso, monte ore ---------- */
+/* ---------- lavori a prezzo fisso, pacchetti di ore ---------- */
+/* I conti di un lavoro a prezzo fisso: ore lavorate, incassato, quanto manca, resa all'ora. */
+export function contiLavoro(stato, p, l) {
+  const sue = lista(stato.voci).filter(v => v.progetto === p.id && lavoroDellaVoce(p, v)?.id === l.id);
+  const ore = arrotonda(sue.reduce((s, v) => s + (v.ore || 0), 0)), tr = l.tranche || [], importo = l.importo || 0;
+  const incassato = arrotonda(tr.filter(t => t.pagata).reduce((s, t) => s + (t.importo || 0), 0));
+  const residuo = arrotonda(Math.max(0, importo - incassato));
+  return {
+    ore, voci: sue.length, importo, incassato, residuo,
+    inAttesa: arrotonda(tr.filter(t => !t.pagata).reduce((s, t) => s + (t.importo || 0), 0)),
+    pagamento: importo > 0 && residuo === 0 ? 'saldato' : incassato > 0 ? 'parziale' : 'aperto',
+    resaOraria: ore > 0 && importo > 0 ? arrotonda(importo / ore) : null,
+  };
+}
+
+/* I conti di un progetto: tutte le ore, quelle a ore col loro valore, il pacchetto se c'è. */
 export function contiProgetto(stato, p) {
-  const sue = lista(stato.voci).filter(v => v.progetto === p.id);
-  const ore = arrotonda(sue.reduce((s, v) => s + (v.ore || 0), 0));
-  const out = { ore, voci: sue.length, ultima: sue.reduce((m, v) => v.data > m ? v.data : m, '') };
-  if (p.tipo === 'fisso') {
-    const tr = p.tranche || [];
-    out.importo = p.importo || 0;
-    out.incassato = arrotonda(tr.filter(t => t.pagata).reduce((s, t) => s + (t.importo || 0), 0));
-    out.inAttesa = arrotonda(tr.filter(t => !t.pagata).reduce((s, t) => s + (t.importo || 0), 0));
-    out.residuo = arrotonda(Math.max(0, out.importo - out.incassato));
-    out.pagamento = out.importo > 0 && out.residuo === 0 ? 'saldato' : out.incassato > 0 ? 'parziale' : 'aperto';
-    out.resaOraria = ore > 0 && out.importo > 0 ? arrotonda(out.importo / ore) : null;
-  } else {
-    out.valore = arrotonda(sue.reduce((s, v) => s + valoreVoce(stato, v), 0));
-  }
-  if (p.monteOre) {
-    out.monteUsato = arrotonda(sue.filter(v => !p.monteDal || v.data >= p.monteDal).reduce((s, v) => s + (v.ore || 0), 0));
+  const sue = lista(stato.voci).filter(v => v.progetto === p.id), aOre = sue.filter(v => !lavoroDellaVoce(p, v));
+  const out = {
+    ore: arrotonda(sue.reduce((s, v) => s + (v.ore || 0), 0)), voci: sue.length,
+    oreAOre: arrotonda(aOre.reduce((s, v) => s + (v.ore || 0), 0)),
+    valore: arrotonda(sue.reduce((s, v) => s + valoreVoce(stato, v), 0)),
+    ultima: sue.reduce((m, v) => v.data > m ? v.data : m, ''),
+  };
+  if (p.monteOre) {       // il pacchetto riguarda l'assistenza: le ore dei lavori a prezzo fisso non lo consumano
+    out.monteUsato = arrotonda(aOre.filter(v => !p.monteDal || v.data >= p.monteDal).reduce((s, v) => s + (v.ore || 0), 0));
     out.monteResiduo = arrotonda(p.monteOre - out.monteUsato);
   }
   return out;
+}
+
+/* Su cosa andavano le ultime ore di un progetto: l'id del lavoro (se è ancora aperto) oppure null = a ore. */
+export function ultimoLavoro(stato, p) {
+  const ultima = voci(stato, { progetto: p.id })[0];
+  const l = ultima ? lavoroDellaVoce(p, ultima) : null;
+  return l && !l.finito ? l.id : null;
 }
 
 /* ---------- fatture ed economia ---------- */
@@ -355,10 +379,10 @@ export function economia(stato, anno, rif = oggi()) {
   return out;
 }
 
-/* I progetti a prezzo fisso con i loro conti; prima quelli ancora da incassare. */
+/* Tutti i lavori a prezzo fisso con i loro conti; prima quelli ancora da incassare. */
 export function prezziFissi(stato, committente) {
-  return lista(stato.progetti).filter(p => p.tipo === 'fisso' && (!committente || p.committente === committente))
-    .map(p => ({ progetto: p, ...contiProgetto(stato, p) }))
+  return lista(stato.progetti).filter(p => !committente || p.committente === committente)
+    .flatMap(p => lavoriDi(p).map(l => ({ progetto: p, lavoro: l, ...contiLavoro(stato, p, l) })))
     .sort((a, b) => (a.pagamento === 'saldato') - (b.pagamento === 'saldato') || b.residuo - a.residuo ||
       a.progetto.nome.localeCompare(b.progetto.nome, 'it'));
 }
@@ -377,7 +401,8 @@ export function tabellaAttivita(stato, elenco, { conImporti = true, conMinuti = 
     const p = stato.progetti[v.progetto];
     const r = [v.data];
     if (piuCommittenti) r.push(stato.committenti[p?.committente]?.nome || '');
-    r.push(etichettaProgetto(p), (v.formazione ? 'Formazione · ' : '') + (v.descr || ''));
+    const l = lavoroDellaVoce(p, v);
+    r.push(etichettaProgetto(p), (l ? l.nome + ' · ' : '') + (v.formazione ? 'Formazione · ' : '') + (v.descr || ''));
     if (conTicket) r.push(v.ticket || '');
     r.push(v.ore || 0);
     if (conMinuti) r.push(oreInMinuti(v.ore));

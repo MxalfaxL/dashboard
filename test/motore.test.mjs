@@ -8,14 +8,14 @@ function statoProva() {
   s = M.metti(s, 'committenti', { id: 'beta', nome: 'Studio Beta', colore: 'arancio', tariffa: 20, tariffaFormazione: 30, iva: 22, bollo: 0, contiDal: null, ordine: 1 }, 1);
   s = M.metti(s, 'progetti', { ...M.nuovoProgetto('alfa', 'Rossi Srl'), id: 'a81' }, 1);
   s = M.metti(s, 'progetti', { ...M.nuovoProgetto('beta', 'Bianchi Spa'), id: 'avg', monteOre: 10, monteDal: '2026-11-01' }, 1);
-  s = M.metti(s, 'progetti', { ...M.nuovoProgetto('alfa', 'Verdi Snc', { tipo: 'fisso', importo: 4600,
-    tranche: [{ id: 't1', importo: 2000, data: '2026-01-01', pagata: true }, { id: 't2', importo: 2600, data: '2026-02-01', pagata: false }] }), id: 'tir' }, 1);
+  s = M.metti(s, 'progetti', { ...M.nuovoProgetto('alfa', 'Verdi Snc', { lavori: [{ id: 'l1', nome: 'Configurazione', importo: 4600, finito: false,
+    tranche: [{ id: 't1', importo: 2000, data: '2026-01-01', pagata: true }, { id: 't2', importo: 2600, data: '2026-02-01', pagata: false }] }] }), id: 'tir' }, 1);
   const voce = (id, data, progetto, ore, extra = {}) => { s = M.metti(s, 'voci', { id, data, progetto, ore, formazione: false, importo: null, descr: 'Fix', note: '', ...extra }, 1); };
   voce('v1', '2026-10-05', 'a81', 2);
   voce('v2', '2026-11-03', 'a81', 4, { descr: 'Analisi e fix' });
   voce('v3', '2026-11-04', 'avg', 0.5, { descr: 'Ticket 12' });
   voce('v4', '2026-11-06', 'avg', 2, { formazione: true, descr: 'Corso base' });
-  voce('v5', '2026-11-07', 'tir', 6, { descr: 'Configurazione' });
+  voce('v5', '2026-11-07', 'tir', 6, { descr: 'Configurazione', lavoro: 'l1' });
   voce('v6', '2026-11-10', 'avg', 0, { importo: 500, descr: 'Bonus' });
   return s;
 }
@@ -74,9 +74,9 @@ test('serie dei mesi per il grafico', () => {
 
 test('prezzo fisso: incassato, residuo e resa oraria; monte ore', () => {
   const s = statoProva();
-  const c = M.contiProgetto(s, s.progetti.tir);
+  const c = M.contiLavoro(s, s.progetti.tir, s.progetti.tir.lavori[0]);
   assert.equal(c.incassato, 2000); assert.equal(c.residuo, 2600); assert.equal(c.pagamento, 'parziale');
-  assert.equal(c.resaOraria, 766.67);
+  assert.equal(c.resaOraria, 766.67); assert.equal(c.ore, 6);
   const m = M.contiProgetto(s, s.progetti.avg);
   assert.equal(m.monteUsato, 2.5); assert.equal(m.monteResiduo, 7.5);
 });
@@ -147,4 +147,32 @@ test('ticket: si cerca e si esporta in una colonna sua', () => {
   assert.deepEqual(t.intestazioni, ['Data', 'Cliente', 'Attività', 'Ticket', 'Ore', 'Note']);
   assert.equal(M.tabellaInTesto(t).split('\n')[1], '04/11/2026\tBianchi Spa\tTicket 12\t1361\t0,5\t');
   assert.match(M.riepilogoInTesto(s, M.voci(s, { progetto: 'avg' }), 'Ore'), /\(ticket 1361\)/);
+});
+
+test('lo stesso cliente ha ore di assistenza e un lavoro a prezzo fisso', () => {
+  let s = statoProva();
+  s = M.metti(s, 'voci', { id: 'v9', data: '2026-11-15', progetto: 'tir', ore: 2, descr: 'Assistenza dopo il rilascio', importo: null, note: '' }, 2);
+  assert.equal(M.valoreVoce(s, s.voci.v5), 0);             // sul lavoro a prezzo fisso
+  assert.equal(M.valoreVoce(s, s.voci.v9), 50);            // a ore, 2 h × 25
+  const k = M.contiProgetto(s, s.progetti.tir);
+  assert.equal(k.ore, 8); assert.equal(k.oreAOre, 2); assert.equal(k.valore, 50);
+  assert.equal(M.contiLavoro(s, s.progetti.tir, s.progetti.tir.lavori[0]).ore, 6);
+  assert.equal(M.ultimoLavoro(s, s.progetti.tir), null);   // l'ultima voce era a ore
+  assert.equal(M.prezziFissi(s).length, 1);
+  assert.equal(M.prezziFissi(s)[0].lavoro.nome, 'Configurazione');
+  const t = M.tabellaAttivita(s, M.voci(s, { progetto: 'tir' }));
+  assert.equal(t.righe[0][2], 'Configurazione · Configurazione');
+  // tolto il lavoro, le sue ore tornano a ore invece di sparire
+  const senza = M.metti(s, 'progetti', { ...s.progetti.tir, lavori: [] }, 3);
+  assert.equal(M.valoreVoce(senza, s.voci.v5), 150);
+});
+
+test('un progetto vecchio stile, tutto a prezzo fisso, vale come un lavoro solo', () => {
+  let s = statoProva();
+  s = M.metti(s, 'progetti', { id: 'vec', committente: 'alfa', nome: 'Neri', dettaglio: 'Portale', tipo: 'fisso', importo: 1000, finito: true,
+    tranche: [{ id: 't1', importo: 1000, data: null, pagata: true }], attivo: false }, 1);
+  s = M.metti(s, 'voci', { id: 'v10', data: '2026-10-01', progetto: 'vec', ore: 4, importo: null, descr: 'Sviluppo', note: '' }, 1);
+  assert.equal(M.valoreVoce(s, s.voci.v10), 0);
+  const x = M.prezziFissi(s).find(r => r.progetto.id === 'vec');
+  assert.equal(x.lavoro.nome, 'Portale'); assert.equal(x.pagamento, 'saldato'); assert.equal(x.ore, 4);
 });
