@@ -1,10 +1,10 @@
 /* Parcella — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28';
+import * as M from './motore.js?v=2026.11.28-2';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-2';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-2';
 
-const VERSIONE_APP = '2026.11.28';
+const VERSIONE_APP = '2026.11.28-2';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -560,6 +560,7 @@ function apriVoce(dati = {}) {
     </div>
     <footer>${bozza.id ? `<button type="button" class="btn pericolo" data-az="v-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
       ${bozza.id || SOLO ? '' : '<button type="button" class="btn" data-az="v-salva-nuova">Salva e nuova</button>'}
+      ${bozza.id && SOLO ? '<button type="button" class="btn" data-az="v-annulla">Annulla</button>' : ''}
       <button class="btn primario grande" type="submit">Salva</button></footer></form>`);
   aggiornaFoglioVoce();
   if (matchMedia('(hover: hover) and (pointer: fine)').matches) (bozza.progetto ? $('#vOre') : null)?.focus();
@@ -882,6 +883,7 @@ const AZIONI = {
   'v-suggerito': b => { $('#vDescr').value = b.dataset.testo; aggiornaSuggeriti(); },
   'v-salva-nuova': () => salvaVoce(true),
   'v-elimina': () => eliminaVoce(),
+  'v-annulla': () => apriVoce({ data: bozza.data, committente: bozza.committente }),
   /* foglio progetto */
   'p-tipo': b => { $('#fProgetto').dataset.tipo = b.dataset.v; mostraTipoProgetto(); },
   'p-elimina': () => eliminaProgetto(),
