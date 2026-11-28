@@ -300,6 +300,11 @@ button.voce:hover, .voce.cliccabile:hover { background: var(--incavo); }
 .passo button { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); }
 .passo button:hover { background: var(--carta); color: var(--ink); }
 .passo button[disabled] { opacity: .3; pointer-events: none; }
+.passo button.etichetta-mese { width: auto; height: 32px; border-radius: 999px; padding: 0 12px; font-weight: 600; font-size: 14px; color: var(--ink); text-transform: capitalize; }
+.mesi-griglia { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.mesi-griglia .chip { display: grid; justify-items: center; gap: 1px; padding: 10px 6px; border-radius: 14px; }
+.mesi-griglia .chip small { font-size: 11.5px; color: var(--ink-3); font-weight: 500; }
+.mesi-griglia .chip[disabled] { opacity: .35; pointer-events: none; }
 .passo span { padding: 0 10px; font-weight: 600; font-size: 14px; min-width: 122px; text-align: center; text-transform: capitalize; }
 .somma { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-end; }
 .somma .grande { font-size: 40px; font-weight: 700; letter-spacing: -.04em; line-height: 1; }

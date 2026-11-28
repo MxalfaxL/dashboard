@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-20';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-20';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-20';
+import * as M from './motore.js?v=2026.11.28-21';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-21';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-21';
 
-const VERSIONE_APP = '2026.11.28-20';
+const VERSIONE_APP = '2026.11.28-21';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -195,7 +195,7 @@ function home() {
 
   return `<div class="testa"><div><p class="sopra">${M.dataLunga(oggi, true)}</p><h1>${M.nomeMese(mese, mese.slice(0, 4) !== oggi.slice(0, 4))}</h1></div>
       <div class="azioni"><div class="passo"><button data-az="home-mese" data-n="-1" aria-label="Mese precedente" title="Mese precedente">${ic('sx')}</button>
-          <span style="min-width:128px">${M.nomeMese(mese)}</span><button data-az="home-mese" data-n="1" aria-label="Mese successivo" title="Mese successivo" ${mese >= meseOra ? 'disabled' : ''}>${ic('dx')}</button></div>
+          <button class="etichetta-mese" data-az="scegli-mese" data-per="home" title="Scegli un mese" style="min-width:128px">${M.nomeMese(mese)}</button><button data-az="home-mese" data-n="1" aria-label="Mese successivo" title="Mese successivo" ${mese >= meseOra ? 'disabled' : ''}>${ic('dx')}</button></div>
         ${mese < meseOra ? '<button class="btn" data-az="home-mese" data-n="0">Mese corrente</button>' : ''}
         <div class="in-tutto"><span>${mese === meseOra ? 'In tutto questo mese' : 'In tutto a ' + M.nomeMese(mese, false)}</span><b class="num">${h(tot.ore)} ore · ${eur(tot.valore)}</b></div>
         <button class="btn primario grande nascondi-tel" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
@@ -363,7 +363,7 @@ function attivita() {
   <div class="filtri">
     <div class="segmenti" ${f.senzaOre ? 'style="opacity:.45" title="Con «Senza ore» il periodo non conta"' : ''}>${seg('periodo', 'mese', 'Mese')}${seg('periodo', 'anno', 'Anno')}${seg('periodo', 'tutto', 'Tutto')}${seg('periodo', 'date', 'Date')}</div>
     ${f.periodo === 'mese' || f.periodo === 'anno' ? `<div class="passo"><button data-az="periodo-passo" data-n="-1" aria-label="Precedente">${ic('sx')}</button>
-      <span>${f.periodo === 'mese' ? M.nomeMese(f.mese) : f.anno}</span><button data-az="periodo-passo" data-n="1" aria-label="Successivo">${ic('dx')}</button></div>` : ''}
+      ${f.periodo === 'mese' ? `<button class="etichetta-mese" data-az="scegli-mese" data-per="attivita" title="Scegli un mese">${M.nomeMese(f.mese)}</button>` : `<span>${f.anno}</span>`}<button data-az="periodo-passo" data-n="1" aria-label="Successivo">${ic('dx')}</button></div>` : ''}
     ${f.periodo === 'date' ? `<input type="date" class="ingresso" data-filtro="dal" value="${f.dal}" aria-label="Dal"><input type="date" class="ingresso" data-filtro="al" value="${f.al}" aria-label="Al">` : ''}
     <div class="segmenti">${seg('committente', '', 'Tutti')}${cc.map(c => seg('committente', c.id, esc(c.nome), pallino(c.id))).join('')}</div>
     <select class="ingresso" data-filtro="progetto" aria-label="Progetto"><option value="">Tutti i progetti</option>
@@ -608,6 +608,21 @@ function economia() {
       <tbody>${cc.map(c => rigaConto(pallino(c.id) + esc(c.nome), e.committenti[c.id])).join('')}${rigaConto('Totale', t, 'totale')}</tbody></table></div>
       <p class="piccolo muto" style="margin-top:12px">Fatturato totale = netto + IVA e bollo (+ eventuali rimborsi). L'incassato è diviso allo stesso modo: quello che conta per te è l'incassato netto.</p></section>
   </div>`;
+}
+
+/* La scelta del mese: tutti i mesi, anno per anno, con le ore di ognuno. `per` dice chi l'ha chiesta (home o attivita). */
+function apriSceltaMese(per) {
+  const ora = M.meseDi(M.oggi()), scelto = per === 'home' ? (ui.meseHome && ui.meseHome < ora ? ui.meseHome : ora) : ui.f.mese;
+  const ore = {};
+  for (const v of M.lista(stato.voci)) ore[M.meseDi(v.data)] = (ore[M.meseDi(v.data)] || 0) + (v.ore || 0);
+  const primo = Object.keys(ore).sort()[0] || ora, anni = [];
+  for (let a = Number(ora.slice(0, 4)); a >= Number(primo.slice(0, 4)); a--) anni.push(a);
+  apriFoglio(`<div class="foglio" id="fMesi">${testaFoglio('Scegli il mese')}
+    <div class="corpo-f">${anni.map(a => `<div><div class="sezione"><h3>${a}</h3></div><div class="mesi-griglia">${M.MESI.map((nome, i) => {
+        const m = `${a}-${String(i + 1).padStart(2, '0')}`, futuro = per === 'home' && m > ora;
+        return `<button type="button" class="chip ${m === scelto ? 'su' : ''}" data-az="mese-scelto" data-per="${per}" data-mese="${m}" ${futuro ? 'disabled' : ''}>
+          <span style="text-transform:capitalize">${nome.slice(0, 3)}</span><small class="num">${ore[m] ? h(M.arrotonda(ore[m])) + ' h' : '—'}</small></button>`; }).join('')}</div></div>`).join('')}
+    </div></div>`);
 }
 
 /* Cosa hai fatto in un giorno: le attività, divise per committente, con le frecce per passare al giorno prima o dopo. */
@@ -1225,6 +1240,8 @@ const AZIONI = {
     const righe = M.righeFattura(stato, c, aperte.length ? aperte : M.voci(stato, { committente: c, dal: mese + '-01', al: M.fineMese(mese) }).filter(v => M.valoreVoce(stato, v) > 0 && !prog(v.progetto)?.sospeso));
     copia([['Descrizione', 'Quantità', 'Prezzo', 'Importo'], ...righe.map(r => [r.descrizione, n(r.quantita), n(r.prezzo), n(r.importo)])].map(r => r.join('\t')).join('\n'), 'Recap copiato'); },
   'vedi-mese': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese, committente: b.dataset.c, progetto: '', testo: '', senzaOre: false }; togliFoglio(); vai('attivita'); },
+  'scegli-mese': b => apriSceltaMese(b.dataset.per),
+  'mese-scelto': b => { if (b.dataset.per === 'home') ui.meseHome = b.dataset.mese; else ui.f.mese = b.dataset.mese; chiudiFoglio(); disegna(); },
   'home-mese': b => { const n = Number(b.dataset.n); ui.meseHome = n ? M.spostaMesi(ui.meseHome || M.meseDi(M.oggi()), n) : null; disegna(); },
   'filtra-committente': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese || M.meseDi(M.oggi()), committente: b.dataset.id, progetto: '', testo: '', senzaOre: false }; vai('attivita'); },
   grafico: b => { ui.grafico = b.dataset.v; disegna(); },
