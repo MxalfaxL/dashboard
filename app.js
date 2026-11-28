@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-4';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-4';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-4';
+import * as M from './motore.js?v=2026.11.28-5';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-5';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-5';
 
-const VERSIONE_APP = '2026.11.28-4';
+const VERSIONE_APP = '2026.11.28-5';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -70,7 +70,7 @@ const pallino = id => `<i class="pallino ${classeC(id)}"></i>`;
 /* ---------- stato dell'interfaccia ---------- */
 const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['progetti', 'Progetti', 'cartelle'],
   ['economia', 'Economia', 'euro'], ['impostazioni', 'Impostazioni', 'regola']];
-let vista = 'home';
+let vista = 'home', idVista = null;     // idVista: il cliente aperto, quando vista è 'cliente'
 const ui = {
   f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false },
   grafico: 'ore', tabella: false, tabProgetti: null, soloAttivi: true, anno: M.oggi().slice(0, 4),
@@ -109,20 +109,37 @@ function disegnaGuscio() {
 
 function disegna() {
   if (SOLO) { aggiornaFoglioVoce(); return; }
-  $$('[data-vai]').forEach(b => b.classList.toggle('attiva', b.dataset.vai === vista));
-  $('#contenuto').innerHTML = ({ home, attivita, progetti, economia, impostazioni })[vista]();
+  const inMenu = vista === 'cliente' ? 'progetti' : vista;
+  $$('[data-vai]').forEach(b => b.classList.toggle('attiva', b.dataset.vai === inMenu));
+  $('#contenuto').innerHTML = ({ home, attivita, progetti, economia, impostazioni, cliente: () => cliente(idVista) })[vista]();
   if (vista === 'home') disegnaGrafico();
   const mancanti = M.senzaOre(stato).length;
   $$('[data-bollo]').forEach(b => { b.hidden = !mancanti; b.textContent = mancanti; b.title = `${mancanti} attività senza ore`; });
   disegnaSync();
 }
-function vai(v, conTransizione = true) {
-  if (!VISTE.some(x => x[0] === v)) v = 'home';
-  const cambia = () => { vista = v; disegna(); scrollTo(0, 0); };
-  if (history.state?.vista !== v) history.pushState({ vista: v }, '', v === 'home' ? location.pathname : '#' + v);
-  if (conTransizione && pref.animazioni !== false && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(cambia);
+
+/* Navigazione. Ogni pagina è un passo nella cronologia del browser, così «Indietro» (del browser, del
+   telefono o il tasto nella pagina) riporta dov'eri, alla stessa altezza. Anche una finestra aperta è un
+   passo: «Indietro» la chiude. */
+const indirizzo = (v, id) => v === 'home' ? location.pathname + location.search : '#' + v + (id ? '-' + id : '');
+function leggiIndirizzo() {
+  const h = location.hash.slice(1);
+  if (h.startsWith('cliente-') && M.esiste(prog(h.slice(8)))) return ['cliente', h.slice(8)];
+  return [VISTE.some(x => x[0] === h) ? h : 'home', null];
+}
+function vai(v, { id = null } = {}) {
+  if (v !== 'cliente' && !VISTE.some(x => x[0] === v)) v = 'home';
+  const qui = history.state || {};
+  if (qui.foglio) history.replaceState({ vista: v, id, da: true }, '', indirizzo(v, id));      // la finestra lascia il posto alla pagina
+  else if (qui.vista !== v || (qui.id || null) !== id) {
+    history.replaceState({ ...qui, y: scrollY }, '');
+    history.pushState({ vista: v, id, da: true }, '', indirizzo(v, id));
+  }
+  const cambia = () => { vista = v; idVista = id; disegna(); scrollTo(0, 0); };
+  if (pref.animazioni !== false && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(cambia);
   else cambia();
 }
+const indietro = () => history.state?.da ? history.back() : vai('progetti');
 
 /* ---------- home ---------- */
 function benvenuto() {
@@ -135,7 +152,7 @@ function benvenuto() {
 }
 
 function home() {
-  const cc = M.committenti(stato);
+  const cc = M.committentiAttivi(stato);
   if (!cc.length) return benvenuto();
   const oggi = M.oggi(), mese = M.meseDi(oggi), scorso = M.spostaMesi(mese, -1);
   const tot = M.totali(stato, M.voci(stato, { dal: mese + '-01', al: M.fineMese(mese) }));
@@ -151,7 +168,7 @@ function home() {
       <header><h2>${pallino(c.id)} ${esc(c.nome)}</h2><button class="btn piccolo" data-az="nuova" data-c="${c.id}">${ic('piu')}Ore</button></header>
       <div class="cifra-c"><span class="num">${h(t.ore)}</span><small>ore</small><b class="num">${eur(t.valore)}</b></div>
       <div class="piccolo muto">A ${M.nomeMese(scorso, false)} erano ${h(totScorso.committenti[c.id]?.ore || 0)} ore</div>
-      <div class="lista" style="margin-top:10px">${righe.slice(0, 6).map(({ p, t }) => `<button class="voce" data-az="filtra-progetto" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
+      <div class="lista" style="margin-top:10px">${righe.slice(0, 6).map(({ p, t }) => `<button class="voce" data-az="apri-cliente" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
           <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span><div class="avanza fine" style="margin-top:7px"><i style="width:${(t.ore / max * 100).toFixed(1)}%"></i></div></span>
           <span class="destra"><b class="num">${t.ore ? h(t.ore) + ' h' : eur(t.valore)}</b>${t.valore && t.ore ? `<small class="num">${eur(t.valore)}</small>` : ''}</span></button>`).join('')
         || `<div class="niente">Ancora nessuna ora a ${M.nomeMese(mese, false)}</div>`}</div>
@@ -223,7 +240,7 @@ function schedaFisso(x) {
 }
 function schedaMonte(x) {
   const p = x.p, finito = x.monteResiduo <= 0;
-  return `<button class="voce ${classeC(p.committente)}" data-az="apri-progetto" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
+  return `<button class="voce ${classeC(p.committente)}" data-az="apri-cliente" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
     <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span><span class="testo">Pacchetto di ${h(p.monteOre)} ore${p.monteDal ? ' dal ' + M.dataBreve(p.monteDal) : ''}</span>
       <div class="avanza" style="margin:9px 0 6px"><i style="width:${Math.min(100, x.monteUsato / p.monteOre * 100).toFixed(1)}%"></i></div>
       <span class="piccolo muto num">Usate ${h(x.monteUsato)} ore</span></span>
@@ -247,7 +264,7 @@ function passoPulito(grezzo) {
 }
 function disegnaGrafico() {
   const el = $('#grafico'); if (!el) return;
-  const cc = M.committenti(stato), serie = M.serieMesi(stato, M.meseDi(M.oggi()), 12);
+  const cc = M.committentiAttivi(stato), serie = M.serieMesi(stato, M.meseDi(M.oggi()), 12);
   const campo = ui.grafico === 'euro' ? 'valore' : 'ore', scrivi = ui.grafico === 'euro' ? v => eur(v) : v => h(v) + ' h';
   if (ui.tabella) {
     el.innerHTML = `<div class="scorri"><table class="tab-dati"><thead><tr><th>Mese</th>${cc.map(c => `<th>${esc(c.nome)}</th>`).join('')}<th>Totale</th></tr></thead><tbody>
@@ -325,7 +342,7 @@ function titoloFiltro() {
 }
 
 function attivita() {
-  const f = ui.f, cc = M.committenti(stato), mancanti = M.senzaOre(stato).length;
+  const f = ui.f, cc = M.committentiAttivi(stato), mancanti = M.senzaOre(stato).length;
   if (!mancanti) f.senzaOre = false;
   const seg = (gruppo, valore, nome, extra = '') => `<button data-az="filtro" data-campo="${gruppo}" data-v="${valore}" class="${f[gruppo] === valore ? 'su' : ''}">${extra}${nome}</button>`;
   const opzioni = M.progettiDi(stato, f.committente || null).filter(p => p.ultima || p.attivo)
@@ -376,8 +393,8 @@ function rigaVoceGiorno(v) {
     <span class="destra">${destraVoce(v, val)}</span></button>`;
 }
 
-function esporta(come) {
-  const elenco = elencoFiltrato(), titolo = titoloFiltro();
+function esporta(come, pid) {
+  const elenco = pid ? M.voci(stato, { progetto: pid }) : elencoFiltrato(), titolo = pid ? 'Ore ' + M.etichettaProgetto(prog(pid)) : titoloFiltro();
   const conMinuti = elenco.length > 0 && elenco.every(v => comm(prog(v.progetto)?.committente)?.conMinuti);
   const conTicket = elenco.some(v => v.ticket || comm(prog(v.progetto)?.committente)?.conTicket);
   const tab = M.tabellaAttivita(stato, elenco, { conImporti: pref.conImporti, conMinuti, conTicket });
@@ -394,7 +411,7 @@ function esporta(come) {
 
 /* ---------- progetti ---------- */
 function progetti() {
-  const cc = M.committenti(stato);
+  const cc = M.committentiAttivi(stato);
   if (!cc.length) return benvenuto();
   if (!comm(ui.tabProgetti) || comm(ui.tabProgetti).vuoto) ui.tabProgetti = (comm(pref.committente) && !comm(pref.committente).vuoto ? pref.committente : cc[0].id);
   const c = comm(ui.tabProgetti), tutti = M.progettiDi(stato, c.id), mostrati = tutti.filter(p => !ui.soloAttivi || p.attivo);
@@ -404,11 +421,11 @@ function progetti() {
     const pastiglie = lavori.map(l => { const kl = M.contiLavoro(stato, p, l); return `<span class="stato ${STATI_FISSO[kl.pagamento][0]}">${esc(l.nome)} · ${eur(l.importo || 0)}</span>`; }).join('');
     return `<div class="prog ${p.attivo ? '' : 'spento'} ${classeC(p.committente)}">
       <button class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="attiva" data-id="${p.id}" aria-label="${p.attivo ? 'Disattiva' : 'Attiva'} ${esc(p.nome)}"></button>
-      <button class="corpo" data-az="apri-progetto" data-id="${p.id}"><b>${esc(M.etichettaProgetto(p))}</b>
+      <button class="corpo" data-az="apri-cliente" data-id="${p.id}"><b>${esc(M.etichettaProgetto(p))}</b>
         <span class="piccolo tenue">A ore · ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}</span>
         ${pastiglie ? `<span class="chips" style="gap:6px;margin-top:4px">${pastiglie}</span>` : ''}</button>
       <div class="numeri"><b class="num">${h(k.ore)} h</b> <span class="piccolo muto">${k.ultima ? '· ' + M.dataVicina(k.ultima).toLowerCase() : '· mai usato'}</span></div>
-      <button class="btn piccolo nascondi-tel" data-az="apri-progetto" data-id="${p.id}">Apri</button></div>`;
+      <button class="btn piccolo nascondi-tel" data-az="apri-cliente" data-id="${p.id}">Apri</button></div>`;
   };
   return `<div class="testa"><div><p class="sopra">I clienti che segui: scegli quali compaiono quando registri</p><h1>Progetti</h1></div></div>
   <div class="filtri"><div class="segmenti">${cc.map(x => `<button data-az="tab-progetti" data-id="${x.id}" class="${x.id === c.id ? 'su' : ''}">${pallino(x.id)}${esc(x.nome)}</button>`).join('')}</div>
@@ -422,69 +439,121 @@ function progetti() {
   <p class="piccolo muto" style="padding:14px 6px 0">Ogni cliente ha l'assistenza a ore. Se per lui fai anche un lavoro a corpo (una configurazione, un'offerta a prezzo fisso), aprilo e aggiungilo: resta dentro lo stesso cliente.</p>`;
 }
 
+/* ---------- la pagina di un cliente: tutto quello che lo riguarda in un posto ---------- */
+function cliente(id) {
+  const p = prog(id);
+  if (!M.esiste(p)) return `<div class="scheda vuoto"><b>Cliente non trovato</b><button class="btn" data-vai="progetti" style="margin-top:12px">Vai ai progetti</button></div>`;
+  const c = comm(p.committente), k = M.contiProgetto(stato, p), mese = M.meseDi(M.oggi());
+  const tutte = M.voci(stato, { progetto: id }), delMese = M.totali(stato, tutte.filter(v => M.meseDi(v.data) === mese));
+  const aperte = M.daFatturare(stato, p.committente).filter(v => v.progetto === id);
+  const daFatt = M.arrotonda(aperte.reduce((s, v) => s + M.valoreVoce(stato, v), 0));
+  const lavori = M.lavoriDi(p).map(l => ({ progetto: p, lavoro: l, ...M.contiLavoro(stato, p, l) }));
+  const monte = p.monteOre ? schedaMonte({ p, ...k }) : '';
+  const gruppi = [];
+  for (const v of tutte) { const m = M.meseDi(v.data); if (gruppi.at(-1)?.mese !== m) gruppi.push({ mese: m, voci: [] }); gruppi.at(-1).voci.push(v); }
+  const riga = v => { const val = M.valoreVoce(stato, v); return `<button class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
+      <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span>
+      <span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
+      <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span></button>`; };
+  return `<div class="testa"><div><button class="btn piccolo" data-az="indietro" style="margin-bottom:14px">${ic('sx')}Indietro</button>
+        <p class="sopra" style="display:flex;align-items:center;gap:8px">${pallino(p.committente)}${esc(c?.nome || '')}${p.attivo ? '' : ' · non attivo'}</p>
+        <h1 style="text-transform:none">${esc(M.etichettaProgetto(p))}</h1></div>
+      <div class="azioni"><button class="btn grande" data-az="apri-progetto" data-id="${id}">Modifica</button>
+        <button class="btn primario grande" data-az="nuova" data-c="${p.committente}" data-p="${id}">${ic('piu')}Ore</button></div></div>
+  <div class="pila entra ${classeC(p.committente)}">
+    <div class="terna quattro">
+      <div><span>Ore in tutto</span><b class="num">${h(k.ore)}</b><small>${k.ultima ? 'ultima: ' + M.dataVicina(k.ultima).toLowerCase() : 'nessuna attività'}</small></div>
+      <div><span>A ${M.nomeMese(mese, false)}</span><b class="num">${h(delMese.ore)} ore</b><small class="num">${eur(delMese.valore)}</small></div>
+      <div><span>Assistenza a ore</span><b class="num">${eur(k.valore)}</b><small class="num">${h(k.oreAOre)} ore a ${eur(M.tariffaDi(stato, p))}/h</small></div>
+      <div><span>Da fatturare</span><b class="num">${eur(daFatt)}</b><small>${aperte.length ? aperte.length + ' attività' : 'niente in sospeso'}</small></div>
+    </div>
+    <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><button class="btn piccolo" data-az="nuovo-lavoro" data-p="${id}">${ic('piu')}Aggiungi</button></header>
+      ${lavori.length || monte ? `<div class="griglia g2">${lavori.map(schedaFisso).join('')}${monte}</div>`
+        : '<div class="niente">Nessuno. Aggiungine uno per una configurazione o un lavoro a corpo: le ore di assistenza restano a parte.</div>'}</section>
+    <section class="scheda"><header><h2>Tutte le attività</h2><div class="azioni">
+        <button class="btn piccolo" data-az="copia-tabella" data-p="${id}" ${tutte.length ? '' : 'disabled'}>${ic('copia')}Copia tabella</button>
+        <button class="btn piccolo" data-az="copia-riepilogo" data-p="${id}" ${tutte.length ? '' : 'disabled'}>${ic('testo')}Riepilogo</button>
+        <button class="btn piccolo" data-az="excel" data-p="${id}" ${tutte.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></header>
+      ${gruppi.map(g => { const t = M.totali(stato, g.voci); return `<div class="sezione"><h3>${M.nomeMese(g.mese)}</h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
+        <div class="lista">${g.voci.map(riga).join('')}</div>`; }).join('') || '<div class="niente">Ancora nessuna attività. Usa «+ Ore» qui sopra.</div>'}
+    </section>
+  </div>`;
+}
+
 /* ---------- economia ---------- */
 const STATI_MESE = { vuoto: ['', '—'], chiuso: ['', 'Chiuso'], corso: ['corso', 'In corso'], daFatturare: ['serio', 'Da fatturare'],
-  parziale: ['attesa', 'Fatturato in parte'], fatturato: ['attesa', 'Da incassare'], pagato: ['bene', 'Pagato'] };
+  parziale: ['attesa', 'Fatturato in parte'], fatturato: ['bene', 'Fatturato'] };
 function economia() {
-  const cc = M.committenti(stato);
-  if (!cc.length) return benvenuto();
+  if (!M.committentiAttivi(stato).length && !M.committenti(stato).length) return benvenuto();
   const e = M.economia(stato, ui.anno), t = e.totale, meseOggi = M.meseDi(M.oggi());
+  const cc = M.committenti(stato).filter(c => !c.soloFatture || e.committenti[c.id].fatture || e.committenti[c.id].daIncassare);
+  const attivi = cc.filter(c => !c.soloFatture);
   const rigaFattura = f => `<div class="voce cliccabile" data-az="apri-fattura" data-id="${f.id}" role="button" tabindex="0">${pallino(f.committente)}
-    <span><span class="titolo">${f.numero ? 'N. ' + esc(f.numero) + ' · ' : ''}${M.dataBreve(f.data)}</span>
-      <span class="testo">${esc(f.descr || (f.mese ? 'Attività di ' + M.nomeMese(f.mese) : ''))}</span>
+    <span><span class="titolo">${f.numero ? 'N. ' + esc(f.numero) + ' · ' : ''}${M.dataBreve(f.data)} <span class="muto" style="font-weight:450">· ${esc(comm(f.committente)?.nome || '')}</span></span>
+      <span class="testo">${esc(f.descr || (f.righe || []).map(r => r.descrizione).join(' · '))}</span>
       <button class="stato ${f.pagata ? 'bene' : 'attesa'}" data-az="paga" data-id="${f.id}" style="margin-top:6px" title="Tocca per cambiare">${f.pagata ? 'Pagata' + (f.dataPagamento ? ' il ' + M.dataBreve(f.dataPagamento) : '') : 'Da incassare · tocca quando ti pagano'}</button></span>
-    <span class="destra"><b class="num">${eur(M.totaleFattura(f))}</b><small class="num">compenso ${eur(f.imponibile)}</small></span></div>`;
+    <span class="destra"><b class="num">${eur(M.totaleFattura(f))}</b><small class="num">netto ${eur(f.imponibile)}</small></span></div>`;
 
-  /* un riquadro per committente: quanto ha fruttato l'anno, cosa c'è da fatturare, cosa c'è da incassare */
+  /* un riquadro per committente: fatturato netto, IVA e bollo, incassato; poi cosa resta da fatturare e da incassare */
   const blocco = c => {
     const k = e.committenti[c.id];
-    const daFatturare = e.mesi.filter(r => r.committenti[c.id].daFatturare > 0).reverse();
+    const mesiAperti = e.mesi.filter(r => r.committenti[c.id].daFatturare > 0).reverse();
+    const fissiAperti = M.prezziFissi(stato, c.id).filter(x => x.daFatturare > 0);
     const daIncassare = M.fatture(stato, { committente: c.id }).filter(f => !f.pagata);
-    const totIncassare = M.arrotonda(daIncassare.reduce((s, f) => s + M.totaleFattura(f), 0));
+    const totFatturare = M.arrotonda(k.daFatturare + k.daFatturareFissi);
     return `<section class="scheda comm ${classeC(c.id)}">
       <header><h2>${pallino(c.id)} ${esc(c.nome)}</h2><span class="muto piccolo">Anno ${ui.anno}</span></header>
-      <div class="terna"><div><span>Lavoro svolto</span><b class="num">${eur(k.maturato)}</b><small class="num">${h(k.ore)} ore</small></div>
-        <div><span>Fatturato</span><b class="num">${eur(k.imponibile)}</b><small class="num">${k.iva ? '+ IVA ' + eur(k.iva) : k.bollo ? '+ bollo ' + eur(k.bollo) : k.fatture === 1 ? '1 fattura' : k.fatture + ' fatture'}</small></div>
-        <div><span>Incassato</span><b class="num">${eur(k.incassato)}</b><small>&nbsp;</small></div></div>
-      <div class="sezione"><h3>Da fatturare</h3><b class="num">${eur(k.daFatturare)}</b></div>
-      <div class="lista">${daFatturare.map(r => { const x = r.committenti[c.id]; return `<div class="voce cliccabile" data-az="apri-mese" data-c="${c.id}" data-mese="${r.mese}" role="button" tabindex="0" style="grid-template-columns:minmax(0,1fr) auto auto">
+      <div class="terna"><div><span>Fatturato netto</span><b class="num">${eur(k.imponibile)}</b><small class="num">${k.fatture === 1 ? '1 fattura' : k.fatture + ' fatture'}</small></div>
+        <div><span>IVA e bollo</span><b class="num">${eur(k.iva + k.bollo)}</b><small class="num">${k.altro ? 'più rimborsi ' + eur(k.altro) : '&nbsp;'}</small></div>
+        <div><span>Incassato</span><b class="num">${eur(k.incassato)}</b><small class="num">su ${eur(k.totale)}</small></div></div>
+      ${c.soloFatture ? '' : `<p class="piccolo muto" style="margin-top:10px">Lavoro registrato nel ${ui.anno}: ${h(k.ore)} ore, ${eur(k.maturato)}</p>
+      <div class="sezione"><h3>Da fatturare</h3><b class="num">${eur(totFatturare)}</b></div>
+      <div class="lista">${mesiAperti.map(r => { const x = r.committenti[c.id]; return `<button class="voce" data-az="apri-mese" data-c="${c.id}" data-mese="${r.mese}" style="grid-template-columns:minmax(0,1fr) auto">
           <span><span class="titolo" style="text-transform:capitalize">${M.nomeMese(r.mese, false)}${r.mese === meseOggi ? '<span class="muto" style="font-weight:450;text-transform:none"> · in corso</span>' : ''}</span>
-            <span class="testo num">${h(x.ore)} ore${x.fatturato ? ' · già fatturati ' + eur(x.fatturato) : ''} · tocca per il dettaglio</span></span>
-          <b class="num">${eur(x.daFatturare)}</b><button class="btn piccolo" data-az="fattura-mese" data-c="${c.id}" data-mese="${r.mese}">Fattura</button></div>`; }).join('')
-        || '<div class="niente">Niente da fatturare</div>'}</div>
-      <div class="sezione"><h3>Da incassare</h3><b class="num">${eur(totIncassare)}</b></div>
+            <span class="testo">Tocca per vedere cosa c'è dentro</span></span><b class="num">${eur(x.daFatturare)}</b></button>`; }).join('')}
+        ${fissiAperti.map(x => `<button class="voce" data-az="apri-lavoro" data-p="${x.progetto.id}" data-l="${x.lavoro.id}" style="grid-template-columns:minmax(0,1fr) auto">
+          <span><span class="titolo">${esc(x.progetto.nome)}</span><span class="testo">${esc(x.lavoro.nome)} · prezzo fisso</span></span><b class="num">${eur(x.daFatturare)}</b></button>`).join('')}
+        ${totFatturare ? '' : '<div class="niente">Niente da fatturare</div>'}</div>
+      ${totFatturare ? `<button class="btn primario" style="margin-top:10px;justify-self:start" data-az="prepara" data-c="${c.id}">Prepara la fattura</button>` : ''}`}
+      <div class="sezione"><h3>Da incassare</h3><b class="num">${eur(k.daIncassare)}</b></div>
       <div class="lista">${daIncassare.map(rigaFattura).join('') || '<div class="niente">Nessuna fattura in attesa di pagamento</div>'}</div>
     </section>`;
   };
 
-  const mesi = e.mesi.filter(r => r.mese <= meseOggi || cc.some(c => r.committenti[c.id].stato !== 'vuoto')).reverse();
+  const mesi = e.mesi.filter(r => r.mese <= meseOggi || attivi.some(c => r.committenti[c.id].stato !== 'vuoto')).reverse();
   const cellaMese = (r, c) => {
     const x = r.committenti[c.id], [cl, nome] = STATI_MESE[x.stato];
     return `<td>${x.maturato || x.ore ? `<button class="link-mese num" data-az="apri-mese" data-c="${c.id}" data-mese="${r.mese}">${eur(x.maturato)}</button>` : '<span class="muto">—</span>'}<div class="piccolo muto">${x.ore ? h(x.ore) + ' ore' : '&nbsp;'}</div></td>
       <td style="text-align:left;padding-left:12px">${x.stato === 'vuoto' ? '' : `<span class="stato nudo ${cl}">${nome}</span>`}</td>`;
   };
-  const colonne = [['Ore', 'ore', h], ['Lavoro svolto', 'maturato', eur], ['Fatturato', 'imponibile', eur], ['IVA', 'iva', eur], ['Bollo', 'bollo', eur],
-    ['Totale fatture', 'totale', eur], ['Incassato', 'incassato', eur], ['Da incassare', 'daIncassare', eur], ['Da fatturare', 'daFatturare', eur]];
-  const rigaConto = (nome, k, cl = '') => `<tr class="${cl}"><td>${nome}</td>${colonne.map(([, campo, f]) => `<td class="${k[campo] ? '' : 'zero'}">${f(k[campo])}</td>`).join('')}</tr>`;
+  const colonne = [['Ore', k => h(k.ore)], ['Lavoro registrato', k => eur(k.maturato)], ['Fatturato netto', k => eur(k.imponibile)], ['IVA e bollo', k => eur(k.iva + k.bollo)],
+    ['Rimborsi', k => eur(k.altro)], ['Totale fatture', k => eur(k.totale)], ['Incassato', k => eur(k.incassato)], ['Da incassare', k => eur(k.daIncassare)],
+    ['Da fatturare', k => eur(k.daFatturare + k.daFatturareFissi)]];
+  const rigaConto = (nome, k, cl = '') => `<tr class="${cl}"><td>${nome}</td>${colonne.map(([, f]) => `<td>${f(k)}</td>`).join('')}</tr>`;
   const fissi = M.prezziFissi(stato), elencoFatture = M.fatture(stato, { anno: ui.anno });
 
-  return `<div class="testa"><div><p class="sopra">Cosa c'è da fatturare, cosa c'è da incassare</p><h1>Economia</h1></div>
+  return `<div class="testa"><div><p class="sopra">Cosa hai fatturato, cosa resta da fatturare e da incassare</p><h1>Economia</h1></div>
       <div class="azioni"><div class="passo"><button data-az="anno-passo" data-n="-1" aria-label="Anno precedente">${ic('sx')}</button><span style="min-width:60px">${ui.anno}</span>
-        <button data-az="anno-passo" data-n="1" aria-label="Anno successivo">${ic('dx')}</button></div>
-        <button class="btn primario grande" data-az="nuova-fattura">${ic('piu')}Fattura</button></div></div>
+        <button data-az="anno-passo" data-n="1" aria-label="Anno successivo">${ic('dx')}</button></div></div></div>
   <div class="pila entra">
-    <div class="griglia g2">${cc.map(blocco).join('')}</div>
+    <div class="terna quattro">
+      <div><span>Fatturato netto ${ui.anno}</span><b class="num">${eur(t.imponibile)}</b><small class="num">${t.fatture} fatture</small></div>
+      <div><span>IVA e bollo</span><b class="num">${eur(t.iva + t.bollo)}</b><small class="num">IVA ${eur(t.iva)} · bollo ${eur(t.bollo)}</small></div>
+      <div><span>Da incassare</span><b class="num">${eur(t.daIncassare)}</b><small class="num">incassato ${eur(t.incassato)}</small></div>
+      <div><span>Da fatturare</span><b class="num">${eur(t.daFatturare + t.daFatturareFissi)}</b><small>lavoro non ancora in fattura</small></div>
+    </div>
+    <div class="griglia ${cc.length === 3 ? 'g3' : 'g2'}">${cc.map(blocco).join('')}</div>
+    <section class="scheda"><header><h2>Fatture del ${ui.anno}</h2><button class="btn piccolo" data-az="nuova-fattura">${ic('piu')}Aggiungi a mano</button></header>
+      <div class="lista">${elencoFatture.map(rigaFattura).join('') || `<div class="niente">Nessuna fattura registrata.</div>`}</div></section>
     <section class="scheda"><header><h2>Mese per mese</h2><span class="muto piccolo">Tocca un importo per vedere cosa c'è dentro</span></header><div class="scorri"><table class="tab-dati">
-      <thead><tr><th>Mese</th>${cc.map(c => `<th>${pallino(c.id)} ${esc(c.nome)}</th><th></th>`).join('')}</tr></thead>
-      <tbody>${mesi.map(r => `<tr><td style="text-transform:capitalize;vertical-align:top">${M.nomeMese(r.mese, false)}</td>${cc.map(c => cellaMese(r, c)).join('')}</tr>`).join('') || `<tr><td colspan="9" class="zero">Nessun dato per il ${ui.anno}</td></tr>`}</tbody></table></div></section>
-    <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><span class="muto piccolo">Si aggiungono dentro il cliente, in Progetti</span></header>
+      <thead><tr><th>Mese</th>${attivi.map(c => `<th>${pallino(c.id)} ${esc(c.nome)}</th><th></th>`).join('')}</tr></thead>
+      <tbody>${mesi.map(r => `<tr><td style="text-transform:capitalize;vertical-align:top">${M.nomeMese(r.mese, false)}</td>${attivi.map(c => cellaMese(r, c)).join('')}</tr>`).join('') || `<tr><td colspan="9" class="zero">Nessun dato per il ${ui.anno}</td></tr>`}</tbody></table></div></section>
+    <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><span class="muto piccolo">Si aggiungono dalla pagina del cliente</span></header>
       <div class="griglia g2">${fissi.map(schedaFisso).join('') || '<div class="niente">Nessun lavoro a prezzo fisso</div>'}</div></section>
-    <section class="scheda"><header><h2>Fatture del ${ui.anno}</h2><button class="btn piccolo" data-az="nuova-fattura">${ic('piu')}Nuova</button></header>
-      <div class="lista">${elencoFatture.map(rigaFattura).join('') || `<div class="niente">Nessuna fattura registrata. Usa il tasto «Fattura» accanto a un mese: l'importo arriva già compilato.</div>`}</div></section>
     <section class="scheda"><header><h2>Riepilogo ${ui.anno}</h2></header><div class="scorri"><table class="tab-dati">
       <thead><tr><th></th>${colonne.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead>
       <tbody>${cc.map(c => rigaConto(pallino(c.id) + esc(c.nome), e.committenti[c.id])).join('')}${rigaConto('Totale', t, 'totale')}</tbody></table></div>
-      <p class="piccolo muto" style="margin-top:12px">Lavoro svolto = ore per tariffa, più gli importi a corpo. Fatturato, IVA e bollo vengono dalle fatture che registri.</p></section>
+      <p class="piccolo muto" style="margin-top:12px">Fatturato netto = i compensi, senza IVA, bollo e rimborsi. Lavoro registrato = ore per tariffa più gli importi a corpo: può essere meno del fatturato, se in fattura ci sono voci che non hai registrato come attività.</p></section>
   </div>`;
 }
 
@@ -495,16 +564,93 @@ function apriMese(c, mese) {
   const gruppi = Object.entries(tot.progetti).sort((a, b) => b[1].valore - a[1].valore || b[1].ore - a[1].ore);
   const riga = v => { const val = M.valoreVoce(stato, v); return `<button class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>
-      <span class="destra">${destraVoce(v, val)}</span></button>`; };
+      <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span></button>`; };
   apriFoglio(`<div class="foglio ${classeC(c)}" id="fMese" style="width:min(680px, calc(100vw - 32px))">${testaFoglio(`<span style="text-transform:capitalize">${M.nomeMese(mese)}</span> · ${esc(comm(c).nome)}`)}
     <div class="corpo-f">
-      <div class="terna"><div><span>Ore</span><b class="num">${h(tot.ore)}</b></div><div><span>Lavoro svolto</span><b class="num">${eur(tot.valore)}</b></div>
-        <div><span>Già fatturato</span><b class="num">${eur(x.fatturato)}</b></div></div>
-      ${gruppi.map(([id, t]) => `<div><div class="sezione"><h3>${esc(M.etichettaProgetto(prog(id)))}</h3><b class="num">${h(t.ore)} ore · ${eur(t.valore)}</b></div>
+      <div class="terna"><div><span>Ore</span><b class="num">${h(tot.ore)}</b></div><div><span>Già fatturato</span><b class="num">${eur(x.fatturato)}</b></div>
+        <div><span>Da fatturare</span><b class="num">${eur(x.daFatturare)}</b></div></div>
+      ${gruppi.map(([id, t]) => `<div><div class="sezione"><button type="button" class="link-mese" data-az="apri-cliente" data-id="${id}" style="font-size:15px">${esc(M.etichettaProgetto(prog(id)))}</button><b class="num">${h(t.ore)} ore · ${eur(t.valore)}</b></div>
         <div class="lista">${elenco.filter(v => v.progetto === id).reverse().map(riga).join('')}</div></div>`).join('') || '<div class="niente">Nessuna attività in questo mese</div>'}
     </div>
     <footer><button type="button" class="btn" data-az="vedi-mese" data-c="${c}" data-mese="${mese}">Apri in Attività</button><span class="spazio"></span>
-      ${x.daFatturare > 0 ? `<button type="button" class="btn primario grande" data-az="fattura-mese" data-c="${c}" data-mese="${mese}">Fattura ${eur(x.daFatturare)}</button>` : ''}</footer></div>`);
+      ${x.daFatturare > 0 ? `<button type="button" class="btn primario grande" data-az="prepara" data-c="${c}">Prepara la fattura</button>` : ''}</footer></div>`);
+}
+
+/* ---------- prepara la fattura: le righe pronte da copiare, poi la registri ---------- */
+let prepara = null;
+function apriPrepara(c) {
+  const fineScorso = M.fineMese(M.spostaMesi(M.meseDi(M.oggi()), -1));
+  const numeri = M.fatture(stato, { anno: M.oggi().slice(0, 4) }).map(f => parseInt(f.numero, 10)).filter(Number.isFinite);
+  prepara = { c, finoA: M.daFatturare(stato, c).some(v => v.data <= fineScorso) ? fineScorso : M.oggi(), fuori: new Set(), lavori: new Set(),
+    numero: numeri.length ? String(Math.max(...numeri) + 1) : '', data: M.oggi() };
+  disegnaPrepara();
+}
+const testoLavoro = x => `${(comm(x.progetto.committente)?.rigaFattura || 'Consulenza - Cliente {cliente}').replace('{cliente}', x.progetto.nome).replace(/\s*-\s*\{periodo\}|\{periodo\}|\{ore\}|\{minuti\}/g, '').trim()} - ${x.lavoro.nome}`;
+function contiPrepara() {
+  const co = comm(prepara.c), righe = M.righeFattura(stato, prepara.c, M.daFatturare(stato, prepara.c, prepara.finoA));
+  const fissi = M.prezziFissi(stato, prepara.c).filter(x => x.daFatturare > 0);
+  const scelte = righe.filter(r => !prepara.fuori.has(r.voci[0])), scelteFissi = fissi.filter(x => prepara.lavori.has(x.progetto.id + '|' + x.lavoro.id));
+  const netto = M.arrotonda(scelte.reduce((s, r) => s + r.importo, 0) + scelteFissi.reduce((s, x) => s + x.daFatturare, 0));
+  return { co, righe, fissi, scelte, scelteFissi, ...M.calcolaFattura(co, netto) };
+}
+function disegnaPrepara() {
+  const k = contiPrepara();
+  const riga = (acceso, azione, chiave, descr, q, prezzo, importo) => `<div class="riga-f ${acceso ? '' : 'spenta'}">
+      <button type="button" class="interruttore" role="switch" aria-checked="${acceso}" data-az="${azione}" data-k="${chiave}" aria-label="Metti in fattura"></button>
+      <button type="button" class="descr" data-az="pr-copia-una" data-testo="${esc(descr)}" title="Tocca per copiare">${esc(descr)}</button>
+      <span class="num">${q}</span><span class="num">${eur(prezzo)}</span><b class="num">${eur(importo)}</b></div>`;
+  apriFoglio(`<form class="foglio ${classeC(prepara.c)}" id="fPrepara" style="width:min(760px, calc(100vw - 32px))" novalidate>${testaFoglio('Prepara la fattura · ' + esc(k.co.nome))}
+    <div class="corpo-f">
+      <label class="campo" style="max-width:240px"><span>Lavoro fatto fino al</span><input type="date" id="prFino" value="${prepara.finoA}"></label>
+      <div><div class="sezione"><h3>Righe da copiare</h3><button type="button" class="btn piccolo" data-az="pr-copia" ${k.imponibile ? '' : 'disabled'}>${ic('copia')}Copia tutte</button></div>
+        <div class="righe-f"><div class="riga-f testa-f"><span></span><span>Descrizione</span><span>Q.tà</span><span>Prezzo</span><span>Importo</span></div>
+          ${k.righe.map(r => riga(!prepara.fuori.has(r.voci[0]), 'pr-riga', r.voci[0], r.descrizione, h(r.quantita) + (r.unita ? ' ' + r.unita : ''), r.prezzo, r.importo)).join('')}
+          ${k.fissi.map(x => riga(prepara.lavori.has(x.progetto.id + '|' + x.lavoro.id), 'pr-lavoro', x.progetto.id + '|' + x.lavoro.id, testoLavoro(x), '1', x.daFatturare, x.daFatturare)).join('')}
+          ${k.bollo ? `<div class="riga-f"><span></span><button type="button" class="descr" data-az="pr-copia-una" data-testo="Costo del bollo">Costo del bollo</button><span class="num">1</span><span class="num">${eur(k.bollo)}</span><b class="num">${eur(k.bollo)}</b></div>` : ''}
+        </div>
+        ${k.righe.length || k.fissi.length ? '<p class="piccolo muto" style="margin-top:8px">Tocca una descrizione per copiarla. Con l\'interruttore togli una riga da questa fattura: resterà da fatturare.</p>' : '<div class="niente">Fino a questa data non c\'è lavoro da fatturare.</div>'}</div>
+      <div class="totale-f"><span class="tenue num">Netto ${eur(k.imponibile)}${k.iva ? ' + IVA ' + eur(k.iva) : ''}${k.bollo ? ' + bollo ' + eur(k.bollo) : ''}</span><b class="num">${eur(k.totale)}</b></div>
+      <div><div class="sezione"><h3>Quando l'hai emessa, registrala</h3></div>
+        <div class="due">${campo('prNumero', 'Numero', prepara.numero, 'inputmode="numeric"')}<label class="campo"><span>Data</span><input type="date" id="prData" value="${prepara.data}"></label></div>
+        <p class="piccolo muto" style="margin-top:8px">Le attività di queste righe risulteranno fatturate e la fattura andrà tra quelle da incassare.</p></div>
+    </div>
+    <footer><button type="button" class="btn" data-az="chiudi">Chiudi</button><span class="spazio"></span>
+      <button class="btn primario grande" type="submit" ${k.imponibile ? '' : 'disabled'}>Registra la fattura</button></footer></form>`);
+}
+const tieniPrepara = () => { if ($('#prNumero')) { prepara.numero = $('#prNumero').value.trim(); prepara.data = $('#prData').value; } };
+function registraPrepara() {
+  tieniPrepara();
+  const k = contiPrepara(), c = prepara.c, { numero, data } = prepara;
+  if (!k.imponibile) return;
+  if (!M.dataValida(data)) { $('#prData').focus(); return avvisa('Controlla la data'); }
+  const id = M.nuovoId('f');
+  const righe = [...k.scelte.map(r => ({ descrizione: r.descrizione, quantita: r.quantita, unita: r.unita, prezzo: r.prezzo, importo: r.importo })),
+    ...k.scelteFissi.map(x => ({ descrizione: testoLavoro(x), quantita: 1, unita: '', prezzo: x.daFatturare, importo: x.daFatturare }))];
+  salva('fatture', { id, committente: c, numero, data, descr: '', imponibile: k.imponibile, iva: k.iva, bollo: k.bollo, altro: 0, pagata: false, dataPagamento: null, righe, note: '' });
+  let quante = 0;
+  for (const r of k.scelte) for (const vid of r.voci) { salva('voci', { ...stato.voci[vid], fattura: id }); quante++; }
+  for (const x of k.scelteFissi) {
+    const p = prog(x.progetto.id);
+    scriviLavori(p, M.lavoriDi(p).map(l => l.id !== x.lavoro.id ? l
+      : { ...l, tranche: [...(l.tranche || []), { id: M.nuovoId('t'), importo: x.daFatturare, data, pagata: false, nota: numero ? 'Fattura n. ' + numero : '', fattura: id }] }));
+  }
+  chiudiFoglio(); disegna(); avvisa(`Fattura registrata · ${quante} attività segnate come fatturate`);
+}
+/* Una fattura pagata (o tornata da incassare) porta con sé le tranche dei lavori a prezzo fisso che contiene. */
+function allineaTranche(f) {
+  for (const p of M.lista(stato.progetti)) {
+    if (!M.lavoriDi(p).some(l => (l.tranche || []).some(t => t.fattura === f.id && !!t.pagata !== !!f.pagata))) continue;
+    scriviLavori(p, M.lavoriDi(p).map(l => ({ ...l, tranche: (l.tranche || []).map(t => t.fattura === f.id ? { ...t, pagata: !!f.pagata } : t) })));
+  }
+}
+/* Togliere una fattura rimette «da fatturare» quello che conteneva. */
+function sganciaFattura(id) {
+  const voci = M.lista(stato.voci).filter(v => v.fattura === id);
+  voci.forEach(v => salva('voci', { ...v, fattura: null }));
+  for (const p of M.lista(stato.progetti)) {
+    if (M.lavoriDi(p).some(l => (l.tranche || []).some(t => t.fattura === id))) scriviLavori(p, M.lavoriDi(p).map(l => ({ ...l, tranche: (l.tranche || []).filter(t => t.fattura !== id) })));
+  }
+  return voci.map(v => v.id);
 }
 
 /* ---------- impostazioni ---------- */
@@ -539,16 +685,21 @@ function impostazioni() {
 }
 
 /* ---------- fogli (finestre) ---------- */
-let alChiudere = null;
-function apriFoglio(html, dopo) {
+let chiusuraInCorso = false;
+function apriFoglio(html) {
   $('#strato').innerHTML = (SOLO ? '' : '<div class="velo" data-az="chiudi"></div>') + html;
-  alChiudere = dopo || null;
   document.documentElement.style.overflow = SOLO ? '' : 'hidden';
+  if (!SOLO && !history.state?.foglio && !chiusuraInCorso) history.pushState({ ...history.state, foglio: true }, '');
 }
+/* Toglie la finestra dallo schermo e basta. */
+function togliFoglio() {
+  $('#strato').innerHTML = ''; bozza = null; prepara = null; document.documentElement.style.overflow = '';
+}
+/* Chiude la finestra e torna al passo precedente della cronologia (quello della pagina sotto). */
 function chiudiFoglio() {
   if (SOLO) return;
-  $('#strato').innerHTML = ''; bozza = null; document.documentElement.style.overflow = '';
-  alChiudere?.(); alChiudere = null;
+  togliFoglio();
+  if (history.state?.foglio) { chiusuraInCorso = true; history.back(); }
 }
 const foglioAperto = () => !!$('#strato .foglio');
 const testaFoglio = titolo => `<header><h2>${titolo}</h2><button type="button" class="btn tondo" data-az="chiudi" aria-label="Chiudi">${ic('x')}</button></header>`;
@@ -557,7 +708,7 @@ const numero = v => v == null || v === '' ? '' : String(v).replace('.', ',');
 
 /* --- registra ore / modifica attività --- */
 function apriVoce(dati = {}) {
-  const esistente = dati.id ? stato.voci[dati.id] : null, cc = M.committenti(stato);
+  const esistente = dati.id ? stato.voci[dati.id] : null, cc = M.committentiAttivi(stato);
   if (!cc.length) { avvisa('Prima crea un committente'); return vai('impostazioni'); }
   const p = prog(esistente?.progetto || dati.progetto);
   if (dati.committente && !comm(dati.committente)) delete dati.committente;
@@ -565,7 +716,7 @@ function apriVoce(dati = {}) {
   bozza = {
     id: esistente?.id || null, data: esistente?.data || dati.data || M.oggi(),
     committente: p?.committente || dati.committente || preferito, progetto: p?.id || null,
-    lavoro: esistente ? (M.lavoroDellaVoce(p, esistente)?.id || null) : null,
+    lavoro: esistente ? (M.lavoroDellaVoce(p, esistente)?.id || null) : (p ? M.ultimoLavoro(stato, p) : null),
     formazione: !!esistente?.formazione, nuovoProgetto: false,
   };
   apriFoglio(`<form class="foglio" id="fVoce" novalidate>
@@ -605,7 +756,7 @@ function apriVoce(dati = {}) {
 
 function aggiornaFoglioVoce() {
   if (!bozza || !$('#fVoce')) return;
-  const cc = M.committenti(stato);
+  const cc = M.committentiAttivi(stato);
   $('#vQuando').textContent = (bozza.data === M.oggi() ? 'Oggi · ' : bozza.data === M.spostaGiorni(M.oggi(), -1) ? 'Ieri · ' : '') + M.dataLunga(bozza.data, true);
   $('#vComm').innerHTML = cc.map(c => `<button type="button" role="radio" aria-checked="${c.id === bozza.committente}" class="${c.id === bozza.committente ? 'su' : ''}" data-az="v-comm" data-id="${c.id}">${pallino(c.id)}${esc(c.nome)}</button>`).join('');
   const lista = M.progettiDi(stato, bozza.committente, { soloAttivi: true });
@@ -659,7 +810,7 @@ function salvaVoce(ancora = false) {
   if (testoOre && ore == null) { $('#vOre').focus(); return avvisa('Ore non valide: scrivi ad esempio 0,5'); }
   const descr = $('#vDescr').value.trim();
   if (!ore && importo == null && !descr) { $('#vDescr').focus(); return avvisa('Senza ore serve almeno l\'attività: le ore le aggiungi dopo'); }
-  const v = { id: bozza.id || M.nuovoId('v'), data, progetto: bozza.progetto, lavoro: bozza.lavoro || null, ore: ore || 0, formazione: bozza.formazione,
+  const v = { ...(bozza.id ? { fattura: stato.voci[bozza.id]?.fattura || null } : {}), id: bozza.id || M.nuovoId('v'), data, progetto: bozza.progetto, lavoro: bozza.lavoro || null, ore: ore || 0, formazione: bozza.formazione,
     importo, descr, ticket: $('#vTicket').value.trim(), note: $('#vNote').value.trim() };
   salva('voci', v);
   pref.committente = bozza.committente; salvaPref();
@@ -678,9 +829,9 @@ function eliminaVoce() {
 
 /* --- progetto: un cliente, con l'assistenza a ore e i suoi lavori a prezzo fisso --- */
 function apriProgetto(id, nuovo = {}) {
-  const p = id ? prog(id) : M.nuovoProgetto(nuovo.committente || ui.tabProgetti || M.committenti(stato)[0]?.id, '', nuovo);
+  const p = id ? prog(id) : M.nuovoProgetto(nuovo.committente || ui.tabProgetti || M.committentiAttivi(stato)[0]?.id, '', nuovo);
   if (!p) return;
-  const cc = M.committenti(stato), c = comm(p.committente), lavori = M.lavoriDi(p), k = id ? M.contiProgetto(stato, p) : null;
+  const cc = M.committentiAttivi(stato), c = comm(p.committente), lavori = M.lavoriDi(p), k = id ? M.contiProgetto(stato, p) : null;
   const rigaLavoro = l => { const kl = M.contiLavoro(stato, p, l), [cl, nome] = STATI_FISSO[kl.pagamento];
     return `<div class="voce cliccabile" data-az="apri-lavoro" data-p="${p.id}" data-l="${l.id}" role="button" tabindex="0" style="grid-template-columns:minmax(0,1fr) auto">
       <span><span class="titolo">${esc(l.nome)}</span><span class="testo num">${contiInParole(kl)}</span></span>
@@ -793,19 +944,21 @@ function apriFattura(id, nuova = {}) {
   const cc = M.committenti(stato);
   if (!cc.length) return;
   const esistente = id ? stato.fatture[id] : null;
-  const f = esistente || { committente: nuova.committente || cc[0].id, numero: '', data: M.oggi(), descr: nuova.descr || '', imponibile: nuova.imponibile ?? null,
-    mese: nuova.mese || '', progetto: '', pagata: false, dataPagamento: null, note: '', ...(nuova.imponibile != null ? M.calcolaFattura(comm(nuova.committente || cc[0].id), nuova.imponibile) : { iva: null, bollo: null }) };
-  const fissi = M.prezziFissi(stato);
-  apriFoglio(`<form class="foglio" id="fFattura" data-id="${id || ''}" data-c="${f.committente}" data-auto="${esistente ? '' : '1'}" novalidate>${testaFoglio(id ? 'Modifica fattura' : 'Nuova fattura')}
+  const f = esistente || { committente: nuova.committente || cc[0].id, numero: '', data: M.oggi(), descr: '', imponibile: null, iva: null, bollo: null, altro: null,
+    pagata: false, dataPagamento: null, note: '' };
+  const collegate = id ? M.lista(stato.voci).filter(v => v.fattura === id).length : 0;
+  apriFoglio(`<form class="foglio" id="fFattura" data-id="${id || ''}" data-c="${f.committente}" data-auto="${esistente ? '' : '1'}" novalidate>${testaFoglio(id ? 'Fattura' + (f.numero ? ' n. ' + esc(f.numero) : '') : 'Aggiungi una fattura')}
     <div class="corpo-f">
       <div class="segmenti larghi" id="fComm">${cc.map(c => `<button type="button" data-az="f-comm" data-id="${c.id}" class="${c.id === f.committente ? 'su' : ''}">${pallino(c.id)}${esc(c.nome)}</button>`).join('')}</div>
-      <div class="due">${campo('fNumero', 'Numero', f.numero, 'placeholder="Es. 12"')}<label class="campo"><span>Data</span><input type="date" id="fData" value="${f.data || ''}"></label></div>
-      ${campo('fDescr', 'Descrizione', f.descr, 'placeholder="Es. Attività di novembre 2026"')}
-      ${campo('fImponibile', 'Compenso (imponibile) €', numero(f.imponibile), 'inputmode="decimal" placeholder="0"')}
+      <div class="due">${campo('fNumero', 'Numero', f.numero, 'placeholder="Es. 35"')}<label class="campo"><span>Data</span><input type="date" id="fData" value="${f.data || ''}"></label></div>
+      ${(f.righe || []).length ? `<div><div class="sezione"><h3>Righe</h3>${collegate ? `<span class="muto piccolo">${collegate} attività collegate</span>` : ''}</div>
+        <div class="righe-f">${f.righe.map(r => `<div class="riga-f senza"><button type="button" class="descr" data-az="pr-copia-una" data-testo="${esc(r.descrizione)}" title="Tocca per copiare">${esc(r.descrizione)}</button>
+          <span class="num">${h(r.quantita)}${r.unita ? ' ' + esc(r.unita) : ''}</span><span class="num">${eur(r.prezzo)}</span><b class="num">${eur(r.importo)}</b></div>`).join('')}</div></div>`
+        : campo('fDescr', 'Descrizione', f.descr, 'placeholder="Es. Attività di novembre 2026"')}
+      ${campo('fImponibile', 'Compenso netto €', numero(f.imponibile), 'inputmode="decimal" placeholder="0"')}
       <div class="due">${campo('fIva', 'IVA €', numero(f.iva), 'inputmode="decimal" placeholder="0"')}${campo('fBollo', 'Bollo €', numero(f.bollo), 'inputmode="decimal" placeholder="0"')}</div>
+      ${campo('fAltro', 'Rimborsi spese, fuori da IVA €', numero(f.altro), 'inputmode="decimal" placeholder="0"')}
       <div class="totale-f"><span class="tenue">Totale fattura</span><b class="num" id="fTotale"></b></div>
-      <div class="due"><label class="campo"><span>Mese di competenza</span><input type="month" id="fMese" value="${f.mese || ''}"></label>
-        <label class="campo"><span>Lavoro a prezzo fisso</span><select id="fProgettoSel"><option value="">Nessuno</option>${fissi.map(x => `<option value="${x.progetto.id}|${x.lavoro.id}" ${x.progetto.id === f.progetto && (!f.lavoro || x.lavoro.id === f.lavoro) ? 'selected' : ''}>${esc(x.progetto.nome + ' · ' + x.lavoro.nome)}</option>`).join('')}</select></label></div>
       <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap"><label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!f.pagata}" data-az="commuta" id="fPagata"></button>Pagata</label>
         <label class="campo" style="max-width:190px"><input type="date" id="fDataPag" value="${f.dataPagamento || ''}" aria-label="Data del pagamento"></label></div>
       <label class="campo"><span>Note</span><textarea id="fNote" rows="2">${esc(f.note || '')}</textarea></label>
@@ -821,17 +974,18 @@ function ricalcolaFattura(daImponibile = true) {
     const k = M.calcolaFattura(comm(f.dataset.c), M.leggiEuro($('#fImponibile').value) || 0);
     $('#fIva').value = k.iva ? numero(k.iva) : ''; $('#fBollo').value = k.bollo ? numero(k.bollo) : '';
   }
-  $('#fTotale').textContent = eur((M.leggiEuro($('#fImponibile').value) || 0) + (M.leggiEuro($('#fIva').value) || 0) + (M.leggiEuro($('#fBollo').value) || 0));
+  $('#fTotale').textContent = eur(['#fImponibile', '#fIva', '#fBollo', '#fAltro'].reduce((s, q) => s + (M.leggiEuro($(q).value) || 0), 0));
 }
 function salvaFattura() {
   const f = $('#fFattura'), id = f.dataset.id, imponibile = M.leggiEuro($('#fImponibile').value);
   if (!imponibile) { $('#fImponibile').focus(); return avvisa('Scrivi il compenso'); }
   if (!M.dataValida($('#fData').value)) { $('#fData').focus(); return avvisa('Controlla la data'); }
-  const pagata = $('#fPagata').getAttribute('aria-checked') === 'true';
-  salva('fatture', { ...(id ? stato.fatture[id] : {}), id: id || M.nuovoId('f'), committente: f.dataset.c, numero: $('#fNumero').value.trim(), data: $('#fData').value,
-    descr: $('#fDescr').value.trim(), imponibile, iva: M.leggiEuro($('#fIva').value) || 0, bollo: M.leggiEuro($('#fBollo').value) || 0, mese: $('#fMese').value || null,
-    progetto: $('#fProgettoSel').value.split('|')[0] || null, lavoro: $('#fProgettoSel').value.split('|')[1] || null, pagata, dataPagamento: pagata ? ($('#fDataPag').value || M.oggi()) : null, note: $('#fNote').value.trim() });
-  chiudiFoglio(); disegna(); avvisa(id ? 'Fattura aggiornata' : 'Fattura registrata');
+  const pagata = $('#fPagata').getAttribute('aria-checked') === 'true', base = id ? stato.fatture[id] : {};
+  const nuova = { ...base, id: id || M.nuovoId('f'), committente: f.dataset.c, numero: $('#fNumero').value.trim(), data: $('#fData').value,
+    descr: $('#fDescr') ? $('#fDescr').value.trim() : (base.descr || ''), imponibile, iva: M.leggiEuro($('#fIva').value) || 0, bollo: M.leggiEuro($('#fBollo').value) || 0,
+    altro: M.leggiEuro($('#fAltro').value) || 0, pagata, dataPagamento: pagata ? ($('#fDataPag').value || base.dataPagamento || M.oggi()) : null, note: $('#fNote').value.trim() };
+  salva('fatture', nuova); allineaTranche(nuova);
+  chiudiFoglio(); disegna(); avvisa(id ? 'Fattura aggiornata' : 'Fattura aggiunta');
 }
 
 /* --- committente --- */
@@ -847,6 +1001,12 @@ function apriCommittente(id) {
       <p class="piccolo muto" style="margin-top:-8px">I mesi precedenti risultano chiusi, senza dover registrare le vecchie fatture.</p>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conMinuti}" data-az="commuta" id="cMinuti"></button>Nelle esportazioni aggiungi anche i minuti</label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conTicket}" data-az="commuta" id="cTicket"></button>Chiedi il numero di ticket per ogni attività</label>
+      <div><div class="sezione"><h3>Righe di fattura</h3></div>
+        <div class="pila" style="gap:10px">${campo('cRiga', 'Testo per le ore', c.rigaFattura || '', 'placeholder="Consulenza - Cliente {cliente}"')}
+          ${campo('cRigaF', 'Testo per la formazione', c.rigaFormazione || '', 'placeholder="Formazione - Cliente {cliente}"')}
+          <p class="piccolo muto" style="margin-top:-4px">Puoi usare {cliente}, {periodo}, {ore} e {minuti}: vengono riempiti quando prepari la fattura.</p>
+          <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.righePerMese}" data-az="commuta" id="cPerMese"></button>Una riga per ogni mese</label></div></div>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.soloFatture}" data-az="commuta" id="cSolo"></button>Solo fatture: non registro più ore per questo committente</label>
     </div>
     <footer><span class="spazio"></span><button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
   if (!id && matchMedia('(hover: hover)').matches) $('#cNome').focus();
@@ -856,7 +1016,9 @@ function salvaCommittente() {
   if (!nome) { $('#cNome').focus(); return avvisa('Scrivi il nome'); }
   const c = { ...(id ? comm(id) : M.nuovoCommittente(stato, nome)), nome, colore: f.dataset.colore, tariffa: M.leggiEuro($('#cTariffa').value) || 0,
     tariffaFormazione: M.leggiEuro($('#cTariffaF').value), iva: M.leggiEuro($('#cIva').value) || 0, bollo: M.leggiEuro($('#cBollo').value) || 0,
-    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true', conTicket: $('#cTicket').getAttribute('aria-checked') === 'true' };
+    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true', conTicket: $('#cTicket').getAttribute('aria-checked') === 'true',
+    rigaFattura: $('#cRiga').value.trim(), rigaFormazione: $('#cRigaF').value.trim(), righePerMese: $('#cPerMese').getAttribute('aria-checked') === 'true',
+    soloFatture: $('#cSolo').getAttribute('aria-checked') === 'true' };
   salva('committenti', c); chiudiFoglio(); disegna(); avvisa(id ? 'Committente aggiornato' : 'Committente creato');
 }
 
@@ -925,7 +1087,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applicaTem
 /* ---------- eventi ---------- */
 const commuta = b => { const su = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', su); return su; };
 const AZIONI = {
-  nuova: b => apriVoce({ data: b.dataset.data, committente: b.dataset.c }),
+  nuova: b => apriVoce({ data: b.dataset.data, committente: b.dataset.c, progetto: b.dataset.p }),
+  indietro: () => indietro(),
+  'apri-cliente': b => { if (foglioAperto()) togliFoglio(); vai('cliente', { id: b.dataset.id }); },
   chiudi: () => chiudiFoglio(),
   'apri-voce': b => apriVoce({ id: b.dataset.id }),
   'apri-progetto': b => apriProgetto(b.dataset.id),
@@ -934,11 +1098,11 @@ const AZIONI = {
   'nuovo-committente': () => apriCommittente(),
   'nuova-fattura': () => apriFattura(),
   'apri-lavoro': b => { const daProgetto = !!$('#fProgetto'); if (daProgetto && !salvaProgetto(true)) return; apriLavoro(b.dataset.p, b.dataset.l, daProgetto); },
-  'nuovo-lavoro': () => { const id = salvaProgetto(true); if (id) apriLavoro(id, null, true); },
+  'nuovo-lavoro': b => { if (b.dataset.p) return apriLavoro(b.dataset.p, null, false); const id = salvaProgetto(true); if (id) apriLavoro(id, null, true); },
   'l-annulla': () => dopoLavoro($('#fLavoro').dataset.p),
   'l-elimina': () => eliminaLavoro(),
   'apri-mese': b => apriMese(b.dataset.c, b.dataset.mese),
-  'vedi-mese': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese, committente: b.dataset.c, progetto: '', testo: '', senzaOre: false }; chiudiFoglio(); vai('attivita'); },
+  'vedi-mese': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese, committente: b.dataset.c, progetto: '', testo: '', senzaOre: false }; togliFoglio(); vai('attivita'); },
   'filtra-committente': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: b.dataset.id, progetto: '', testo: '', senzaOre: false }; vai('attivita'); },
   grafico: b => { ui.grafico = b.dataset.v; disegna(); },
   tabella: () => { ui.tabella = !ui.tabella; disegna(); },
@@ -950,15 +1114,18 @@ const AZIONI = {
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
   'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },
   importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
-  'copia-tabella': () => esporta('tabella'), 'copia-riepilogo': () => esporta('riepilogo'), excel: () => esporta('excel'),
+  'copia-tabella': b => esporta('tabella', b.dataset.p), 'copia-riepilogo': b => esporta('riepilogo', b.dataset.p), excel: b => esporta('excel', b.dataset.p),
   'tab-progetti': b => { ui.tabProgetti = b.dataset.id; disegna(); },
   'solo-attivi': b => { ui.soloAttivi = !!b.dataset.v; disegna(); },
   attiva: b => { const p = prog(b.dataset.id); salva('progetti', { ...p, attivo: !p.attivo }); disegna(); avvisa(p.attivo ? `${p.nome} disattivato` : `${p.nome} attivato`); },
-  'fattura-mese': b => {
-    const x = M.economia(stato, b.dataset.mese.slice(0, 4)).mesi[Number(b.dataset.mese.slice(5)) - 1].committenti[b.dataset.c];
-    apriFattura(null, { committente: b.dataset.c, mese: b.dataset.mese, imponibile: M.arrotonda(x.maturato - x.fatturato), descr: 'Attività di ' + M.nomeMese(b.dataset.mese) });
-  },
-  paga: b => { const f = stato.fatture[b.dataset.id]; salva('fatture', { ...f, pagata: !f.pagata, dataPagamento: f.pagata ? null : M.oggi() }); disegna(); avvisa(f.pagata ? 'Segnata da incassare' : 'Segnata come pagata'); },
+  prepara: b => apriPrepara(b.dataset.c),
+  'pr-riga': b => { tieniPrepara(); prepara.fuori.has(b.dataset.k) ? prepara.fuori.delete(b.dataset.k) : prepara.fuori.add(b.dataset.k); disegnaPrepara(); },
+  'pr-lavoro': b => { tieniPrepara(); prepara.lavori.has(b.dataset.k) ? prepara.lavori.delete(b.dataset.k) : prepara.lavori.add(b.dataset.k); disegnaPrepara(); },
+  'pr-copia-una': b => copia(b.dataset.testo, 'Descrizione copiata'),
+  'pr-copia': () => { const k = contiPrepara(), n = v => String(v).replace('.', ',');
+    copia([['Descrizione', 'Quantità', 'Prezzo', 'Importo'], ...k.scelte.map(r => [r.descrizione, n(r.quantita), n(r.prezzo), n(r.importo)]),
+      ...k.scelteFissi.map(x => [testoLavoro(x), '1', n(x.daFatturare), n(x.daFatturare)]), ...(k.bollo ? [['Costo del bollo', '1', n(k.bollo), n(k.bollo)]] : [])].map(r => r.join('\t')).join('\n'), 'Righe copiate'); },
+  paga: b => { const f = stato.fatture[b.dataset.id], nuova = { ...f, pagata: !f.pagata, dataPagamento: f.pagata ? null : M.oggi() }; salva('fatture', nuova); allineaTranche(nuova); disegna(); avvisa(f.pagata ? 'Segnata da incassare' : 'Segnata come pagata'); },
   tema: b => { pref.tema = b.dataset.v; salvaPref(); applicaTema(); disegna(); },
   animazioni: () => { pref.animazioni = pref.animazioni === false; salvaPref(); applicaTema(); disegna(); },
   sincronizza: async () => { await sincronizza(); avvisa(SYNC[statoSync][1]); },
@@ -998,7 +1165,8 @@ const AZIONI = {
   'tranche-pagata': b => { leggiTranche(); const t = trancheBozza[Number(b.dataset.i)]; t.pagata = !t.pagata; if (t.pagata && !t.data) t.data = M.oggi(); $('#pTranche').innerHTML = htmlTranche(); },
   /* foglio fattura e committente */
   'f-comm': b => { const f = $('#fFattura'); f.dataset.c = b.dataset.id; $$('#fComm button').forEach(x => x.classList.toggle('su', x === b)); ricalcolaFattura(); },
-  'f-elimina': () => { const id = $('#fFattura').dataset.id, f = stato.fatture[id]; cancella('fatture', id); chiudiFoglio(); disegna(); avvisa('Fattura eliminata', { nome: 'Annulla', fai: () => { salva('fatture', f); disegna(); } }); },
+  'f-elimina': () => { const id = $('#fFattura').dataset.id, f = stato.fatture[id], voci = sganciaFattura(id); cancella('fatture', id); chiudiFoglio(); disegna();
+    avvisa('Fattura eliminata: il suo lavoro torna da fatturare', { nome: 'Annulla', fai: () => { salva('fatture', f); voci.forEach(v => salva('voci', { ...stato.voci[v], fattura: id })); disegna(); } }); },
   'c-colore': b => { $('#fCommittente').dataset.colore = b.dataset.v; $$('#cColori .chip').forEach(x => x.classList.toggle('su', x === b)); },
 };
 
@@ -1006,7 +1174,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-az],[data-vai]');
   if (!b || b.disabled) return;
   if (b.dataset.az) { if (b.tagName !== 'LABEL') e.preventDefault(); return void AZIONI[b.dataset.az]?.(b); }
-  if (foglioAperto()) chiudiFoglio();
+  if (foglioAperto()) togliFoglio();
   vai(b.dataset.vai);
 });
 
@@ -1019,6 +1187,7 @@ document.addEventListener('submit', e => {
   }
   if (id === 'fProgetto') return void salvaProgetto();
   if (id === 'fLavoro') return salvaLavoro();
+  if (id === 'fPrepara') return registraPrepara();
   if (id === 'fFattura') return salvaFattura();
   if (id === 'fCommittente') return salvaCommittente();
   if (id === 'fGit') return collega({ utente: $('#gUtente').value.trim(), repo: $('#gRepo').value.trim(), token: $('#gToken').value.trim() || git.token });
@@ -1041,12 +1210,14 @@ document.addEventListener('input', e => {
   if (t.id === 'vOre' || t.id === 'vImporto') return aggiornaAnteprima();
   if (t.id === 'fImponibile') return ricalcolaFattura(true);
   if (t.id === 'fIva' || t.id === 'fBollo') { $('#fFattura').dataset.auto = ''; return ricalcolaFattura(false); }
+  if (t.id === 'fAltro') return ricalcolaFattura(false);
 });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.filtro && t.dataset.filtro !== 'testo') { ui.f[t.dataset.filtro] = t.value; return disegna(); }
   if (t.id === 'vData' && M.dataValida(t.value)) { bozza.data = t.value; return aggiornaFoglioVoce(); }
   if (t.id === 'vDescr') return aggiornaSuggeriti();
+  if (t.id === 'prFino' && M.dataValida(t.value)) { tieniPrepara(); prepara.finoA = t.value; prepara.fuori.clear(); return disegnaPrepara(); }
   if (t.id === 'vOre') { const ore = M.leggiOre(t.value); if (ore) t.value = h(ore); return; }
   if (t.id === 'caricaCopia' && t.files[0]) {
     t.files[0].text().then(testo => {
@@ -1066,12 +1237,20 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('div[data-az]')) { e.preventDefault(); return e.target.click(); }
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.matches?.('input, textarea, select') || foglioAperto() || SOLO) return;
   if (e.key.toLowerCase() === 'n') { e.preventDefault(); return apriVoce(); }
-  if (e.key === '/') { e.preventDefault(); if (vista !== 'attivita') vai('attivita', false); return $('.cerca')?.focus(); }
+  if (e.key === '/') { e.preventDefault(); if (vista !== 'attivita') vai('attivita'); return $('.cerca')?.focus(); }
   const n = Number(e.key);
   if (n >= 1 && n <= VISTE.length) vai(VISTE[n - 1][0]);
 });
 
-addEventListener('popstate', () => { if (foglioAperto()) chiudiFoglio(); vista = (location.hash.slice(1) || 'home'); if (!VISTE.some(x => x[0] === vista)) vista = 'home'; disegna(); scrollTo(0, 0); });
+addEventListener('popstate', e => {
+  if (chiusuraInCorso) { chiusuraInCorso = false; return; }           // era solo la chiusura di una finestra
+  if (foglioAperto()) togliFoglio();
+  const prima = vista + '|' + idVista;
+  [vista, idVista] = e.state?.vista ? [e.state.vista, e.state.id || null] : leggiIndirizzo();
+  if (vista === 'cliente' && !M.esiste(prog(idVista))) [vista, idVista] = ['progetti', null];
+  disegna();
+  if (prima !== vista + '|' + idVista) scrollTo(0, e.state?.y || 0);
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pianificaSincro(0); });
 addEventListener('online', () => pianificaSincro(0));
 
@@ -1079,14 +1258,14 @@ addEventListener('online', () => pianificaSincro(0));
 applicaTema();
 if (SOLO) {
   document.title = 'Registra ore · Dashboard';
-  if (M.committenti(stato).length) apriVoce();
+  if (M.committentiAttivi(stato).length) apriVoce();
   else $('#contenuto').innerHTML = benvenuto().replace('data-vai="impostazioni"', 'data-az="apri-app"');
   AZIONI['apri-app'] = () => { location.href = './#impostazioni'; };
 } else {
   disegnaGuscio();
-  vista = VISTE.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'home';
-  history.replaceState({ vista }, '');
+  [vista, idVista] = leggiIndirizzo();
+  history.replaceState({ vista, id: idVista }, '');
   disegna();
 }
-sincronizza().then(() => { if (SOLO && !bozza && M.committenti(stato).length) { $('#contenuto').innerHTML = ''; apriVoce(); } });
+sincronizza().then(() => { if (SOLO && !bozza && M.committentiAttivi(stato).length) { $('#contenuto').innerHTML = ''; apriVoce(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

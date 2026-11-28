@@ -88,20 +88,58 @@ test('fatture: IVA per uno, bollo per l\'altro', () => {
   assert.equal(M.calcolaFattura(s.committenti.alfa, 50).bollo, 0);   // sotto 77,47 € niente bollo
 });
 
-test('economia dell\'anno: maturato, fatturato, da fatturare, da incassare', () => {
+test('economia dell\'anno: lavoro svolto, fatture, da fatturare, da incassare', () => {
   let s = statoProva();
-  s = M.metti(s, 'fatture', { id: 'f1', committente: 'alfa', numero: '12', data: '2026-11-02', imponibile: 50, iva: 0, bollo: 0, mese: '2026-10', pagata: true });
-  s = M.metti(s, 'fatture', { id: 'f2', committente: 'beta', numero: '9', data: '2026-11-30', imponibile: 570, iva: 125.4, bollo: 0, mese: '2026-11', pagata: false });
+  // la fattura 12 copre il lavoro di ottobre di Rossi (v1), la 9 quello di novembre di Bianchi
+  s = M.metti(s, 'fatture', { id: 'f1', committente: 'alfa', numero: '12', data: '2026-11-02', imponibile: 50, iva: 0, bollo: 0, pagata: true });
+  s = M.metti(s, 'voci', { ...s.voci.v1, fattura: 'f1' }, 9);
+  s = M.metti(s, 'fatture', { id: 'f2', committente: 'beta', numero: '9', data: '2026-11-30', imponibile: 570, iva: 125.4, bollo: 0, altro: 30, pagata: false });
+  for (const id of ['v3', 'v4', 'v6']) s = M.metti(s, 'voci', { ...s.voci[id], fattura: 'f2' }, 9);
   const e = M.economia(s, '2026', '2026-11-28');
   assert.equal(e.committenti.alfa.maturato, 150);
   assert.equal(e.committenti.alfa.imponibile, 50);
-  assert.equal(e.committenti.alfa.daFatturare, 100);        // novembre, ottobre è fatturato
+  assert.equal(e.committenti.alfa.daFatturare, 100);       // novembre; ottobre è su una fattura
+  assert.equal(e.committenti.alfa.daFatturareFissi, 0);    // il lavoro da 4600 ha già le sue due tranche
   assert.equal(e.committenti.beta.daFatturare, 0);
-  assert.equal(e.committenti.beta.daIncassare, 695.4);
+  assert.equal(e.committenti.beta.daIncassare, 725.4);     // 570 + IVA 125,40 + 30 di rimborso
   assert.equal(e.totale.iva, 125.4);
-  assert.equal(e.mesi[9].committenti.alfa.stato, 'pagato');
+  assert.equal(e.mesi[9].committenti.alfa.stato, 'fatturato');
   assert.equal(e.mesi[10].committenti.alfa.stato, 'corso');
   assert.equal(e.mesi[10].committenti.beta.stato, 'fatturato');
+  assert.deepEqual(M.daFatturare(s, 'alfa').map(v => v.id), ['v2']);   // v5 è su un lavoro a prezzo fisso: non vale ore
+  // prima del mese di partenza non si conta
+  const dopo = M.metti(s, 'committenti', { ...s.committenti.alfa, contiDal: '2026-12' }, 9);
+  assert.equal(M.economia(dopo, '2026', '2026-11-28').committenti.alfa.daFatturare, 0);
+  assert.equal(M.economia(dopo, '2026', '2026-11-28').mesi[10].committenti.alfa.stato, 'chiuso');
+});
+
+test('righe di fattura pronte da copiare', () => {
+  let s = statoProva();
+  s = M.metti(s, 'committenti', { ...s.committenti.alfa, rigaFattura: 'Consulenza Salesforce - Cliente {cliente}' }, 9);
+  s = M.metti(s, 'voci', { id: 'v11', data: '2026-11-20', progetto: 'a81', ore: 1.5, importo: null, descr: 'Call', note: '' }, 2);
+  const righe = M.righeFattura(s, 'alfa', M.daFatturare(s, 'alfa'));
+  assert.equal(righe.length, 1);
+  assert.deepEqual({ ...righe[0], voci: righe[0].voci.length }, { descrizione: 'Consulenza Salesforce - Cliente Rossi Srl', quantita: 7.5, unita: 'HH', prezzo: 25, importo: 187.5, voci: 3, progetto: 'a81' });
+  const beta = M.righeFattura(s, 'beta', M.daFatturare(s, 'beta'));
+  assert.deepEqual(beta.map(r => [r.descrizione, r.quantita, r.prezzo, r.importo]), [
+    ['Formazione - Cliente Bianchi Spa', 2, 30, 60], ['Consulenza - Cliente Bianchi Spa', 0.5, 20, 10], ['Bianchi Spa - Bonus', 1, 500, 500]]);
+  const perMinuti = M.metti(s, 'committenti', { ...s.committenti.beta, rigaFattura: '{cliente}: usufruiti {minuti} minuti di assistenza - {ore} ore' }, 9);
+  assert.equal(M.righeFattura(perMinuti, 'beta', M.daFatturare(perMinuti, 'beta'))[1].descrizione, 'Bianchi Spa: usufruiti 30 minuti di assistenza - 0,5 ore');
+  // una riga per mese, col periodo scritto per esteso
+  let m = M.metti(s, 'committenti', { ...s.committenti.alfa, rigaFattura: 'Cliente {cliente} - {periodo}', righePerMese: true }, 9);
+  assert.deepEqual(M.righeFattura(m, 'alfa', M.daFatturare(m, 'alfa')).map(r => [r.descrizione, r.quantita]),
+    [['Cliente Rossi Srl - Ottobre 2026', 2], ['Cliente Rossi Srl - Novembre 2026', 5.5]]);
+  m = M.metti(m, 'committenti', { ...m.committenti.alfa, righePerMese: false }, 10);
+  assert.equal(M.righeFattura(m, 'alfa', M.daFatturare(m, 'alfa'))[0].descrizione, 'Cliente Rossi Srl - Ottobre e Novembre 2026');
+});
+
+test('committenti solo per le fatture: restano nei conti, non dove si registrano le ore', () => {
+  let s = statoProva();
+  s = M.metti(s, 'committenti', { ...M.nuovoCommittente(s, 'Terzo'), id: 'terzo', soloFatture: true }, 2);
+  assert.deepEqual(M.committenti(s).map(c => c.id), ['alfa', 'beta', 'terzo']);
+  assert.deepEqual(M.committentiAttivi(s).map(c => c.id), ['alfa', 'beta']);
+  s = M.metti(s, 'fatture', { id: 'f9', committente: 'terzo', numero: '15', data: '2026-04-01', imponibile: 280, iva: 61.6, bollo: 0, pagata: true });
+  assert.equal(M.economia(s, '2026').committenti.terzo.totale, 341.6);
 });
 
 test('unione tra dispositivi: vince il più recente, le cancellazioni viaggiano', () => {

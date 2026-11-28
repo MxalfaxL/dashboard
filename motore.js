@@ -2,15 +2,18 @@
    Date come stringhe AAAA-MM-GG in ora locale, mesi come AAAA-MM.
 
    Stato:
-     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket, ordine, t} }
+     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket,
+                        rigaFattura, rigaFormazione, soloFatture, ordine, t} }
      progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo,
                         lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
                  Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
                  prezzo fisso (`lavori`). Una voce con `lavoro` va su quel lavoro, senza va a ore.
-     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, note, t} }
+     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, note, fattura, t} }
                  (ore 0 senza importo = attività registrata ma con le ore ancora da inserire)
-     fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, mese, progetto,
-                        pagata, dataPagamento, note, t} }
+     fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, altro, pagata, dataPagamento,
+                        righe: [{descrizione, quantita, unita, prezzo, importo}], note, t} }
+                 Un'attività finita in una fattura porta il suo id in `fattura`: così «da fatturare» è
+                 semplicemente il lavoro che non sta ancora su nessuna fattura.
    Un elemento cancellato resta come lapide {vuoto: true, t}, così la cancellazione arriva
    anche agli altri dispositivi. Tra due copie dello stesso elemento vince quella con t più recente. */
 
@@ -149,12 +152,15 @@ export function togli(stato, raccolta, id, t = Date.now()) {
 /* ---------- committenti e progetti ---------- */
 export const committenti = stato => lista(stato.committenti)
   .sort((a, b) => (a.ordine ?? 99) - (b.ordine ?? 99) || a.nome.localeCompare(b.nome, 'it'));
+/* Quelli per cui si registrano ancora ore (gli altri restano solo nei conti, per le loro fatture). */
+export const committentiAttivi = stato => committenti(stato).filter(c => !c.soloFatture);
 
 export function nuovoCommittente(stato, nome, extra = {}) {
   const usati = new Set(committenti(stato).map(c => c.colore));
   return {
     id: nuovoId('c'), nome: nome.trim(), colore: COLORI.find(c => !usati.has(c)) || COLORI[0],
     tariffa: 25, tariffaFormazione: null, iva: 0, bollo: 0, contiDal: null, conMinuti: false, conTicket: false,
+    rigaFattura: '', rigaFormazione: '', righePerMese: false, soloFatture: false,
     ordine: committenti(stato).length, ...extra,
   };
 }
@@ -274,7 +280,8 @@ export function contiLavoro(stato, p, l) {
   const residuo = arrotonda(Math.max(0, importo - incassato));
   return {
     ore, voci: sue.length, importo, incassato, residuo,
-    inAttesa: arrotonda(tr.filter(t => !t.pagata).reduce((s, t) => s + (t.importo || 0), 0)),
+    inAttesa: arrotonda(tr.filter(t => !t.pagata).reduce((s, t) => s + (t.importo || 0), 0)),          // fatturato, non ancora pagato
+    daFatturare: arrotonda(Math.max(0, importo - tr.reduce((s, t) => s + (t.importo || 0), 0))),      // non ancora su una tranche
     pagamento: importo > 0 && residuo === 0 ? 'saldato' : incassato > 0 ? 'parziale' : 'aperto',
     resaOraria: ore > 0 && importo > 0 ? arrotonda(importo / ore) : null,
   };
@@ -311,7 +318,7 @@ export function calcolaFattura(committente, imponibile) {
   const bollo = imp > 77.47 ? (committente?.bollo || 0) : 0;
   return { imponibile: imp, iva, bollo, totale: arrotonda(imp + iva + bollo) };
 }
-export const totaleFattura = f => arrotonda((f.imponibile || 0) + (f.iva || 0) + (f.bollo || 0));
+export const totaleFattura = f => arrotonda((f.imponibile || 0) + (f.iva || 0) + (f.bollo || 0) + (f.altro || 0));
 
 export function fatture(stato, f = {}) {
   return lista(stato.fatture).filter(x =>
@@ -319,56 +326,95 @@ export function fatture(stato, f = {}) {
     .sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.t || 0) - (a.t || 0));
 }
 
-const contoVuoto = () => ({ ore: 0, maturato: 0, imponibile: 0, iva: 0, bollo: 0, totale: 0, incassato: 0,
-  daIncassare: 0, daFatturare: 0, fatture: 0 });
+/* Le attività ancora da fatturare di un committente, dalla più vecchia: valgono qualcosa,
+   non stanno su una fattura, e sono dal mese `contiDal` in poi. */
+export function daFatturare(stato, committente, finoA) {
+  const dal = stato.committenti[committente]?.contiDal;
+  return lista(stato.voci).filter(v => stato.progetti[v.progetto]?.committente === committente && !v.fattura
+    && (!dal || meseDi(v.data) >= dal) && (!finoA || v.data <= finoA) && valoreVoce(stato, v) > 0)
+    .sort((a, b) => a.data.localeCompare(b.data) || (a.t || 0) - (b.t || 0));
+}
+
+/* Le righe da copiare in fattura: una per cliente e tariffa (ore × prezzo), più una per ogni importo a corpo.
+   Il testo segue il modello del committente: {cliente} {ore} {minuti}. */
+export function righeFattura(stato, committente, elenco) {
+  const c = stato.committenti[committente] || {}, gruppi = new Map(), aCorpo = [];
+  const maiuscola = x => x[0].toUpperCase() + x.slice(1);
+  const periodo = mesi => {                                  // «Novembre 2026», «Settembre e Ottobre 2026»
+    const nomi = mesi.map(m => maiuscola(nomeMese(m, false))), anni = [...new Set(mesi.map(m => m.slice(0, 4)))];
+    return (nomi.length > 1 ? nomi.slice(0, -1).join(', ') + ' e ' + nomi.at(-1) : nomi[0] || '') + ' ' + anni.join('/');
+  };
+  const testo = (modello, p, g) => modello.replaceAll('{cliente}', p?.nome || '').replaceAll('{ore}', scriviOre(g.ore))
+    .replaceAll('{minuti}', String(oreInMinuti(g.ore))).replaceAll('{periodo}', periodo([...g.mesi].sort()));
+  for (const v of elenco) {
+    const p = stato.progetti[v.progetto];
+    if (v.importo != null) {
+      aCorpo.push({ descrizione: [p?.nome, v.descr].filter(Boolean).join(' - '), quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
+      continue;
+    }
+    const tariffa = tariffaDi(stato, p, v.formazione);
+    const k = `${v.progetto}|${tariffa}|${v.formazione ? 'f' : ''}|${c.righePerMese ? meseDi(v.data) : ''}`;
+    const g = gruppi.get(k) || { progetto: v.progetto, tariffa, formazione: !!v.formazione, ore: 0, voci: [], mesi: new Set(), primo: v.data };
+    g.ore += v.ore || 0; g.voci.push(v.id); g.mesi.add(meseDi(v.data)); gruppi.set(k, g);
+  }
+  const orarie = [...gruppi.values()].map(g => {
+    const p = stato.progetti[g.progetto]; g.ore = arrotonda(g.ore);
+    const modello = g.formazione ? (c.rigaFormazione || 'Formazione - Cliente {cliente}') : (c.rigaFattura || 'Consulenza - Cliente {cliente}');
+    return { descrizione: testo(modello, p, g), quantita: g.ore, unita: 'HH', prezzo: g.tariffa, importo: arrotonda(g.ore * g.tariffa), voci: g.voci, progetto: g.progetto, primo: g.primo };
+  }).sort((a, b) => c.righePerMese ? a.primo.slice(0, 7).localeCompare(b.primo.slice(0, 7)) || b.importo - a.importo : b.importo - a.importo || a.descrizione.localeCompare(b.descrizione, 'it'));
+  return [...orarie.map(({ primo, ...r }) => r), ...aCorpo];
+}
+
+const contoVuoto = () => ({ ore: 0, maturato: 0, imponibile: 0, iva: 0, bollo: 0, altro: 0, totale: 0, incassato: 0,
+  daIncassare: 0, daFatturare: 0, daFatturareFissi: 0, fatture: 0 });
 
 /* Il quadro economico di un anno: totali e per committente, mese per mese.
    - maturato: quanto vale il lavoro a ore (e gli importi a corpo) registrato nell'anno
-   - imponibile / iva / bollo / totale: dalle fatture emesse nell'anno
-   - daFatturare: per i mesi da `contiDal` del committente in poi, maturato meno fatturato su quel mese */
+   - imponibile / iva / bollo / altro / totale / incassato: dalle fatture emesse nell'anno
+   - daIncassare: tutte le fatture non pagate, di qualsiasi anno
+   - daFatturare: tutte le attività non ancora su una fattura (da `contiDal`), di qualsiasi anno;
+     daFatturareFissi: quanto resta da fatturare dei lavori a prezzo fisso */
 export function economia(stato, anno, rif = oggi()) {
   const out = { anno, totale: contoVuoto(), committenti: {}, mesi: [] };
   const conto = id => out.committenti[id] ||= contoVuoto();
   for (const c of committenti(stato)) conto(c.id);
   const mesi = Array.from({ length: 12 }, (_, i) => `${anno}-${due(i + 1)}`);
   const perMese = Object.fromEntries(mesi.map(m => [m, {}]));
-  const cella = (m, c) => perMese[m][c] ||= { ore: 0, maturato: 0, fatturato: 0, incassato: 0, fatture: [] };
+  const cella = (m, c) => perMese[m][c] ||= { ore: 0, maturato: 0, fatturato: 0, daFatturare: 0 };
 
   for (const v of lista(stato.voci)) {
-    if (!v.data.startsWith(anno)) continue;
     const c = stato.progetti[v.progetto]?.committente;
     if (!c || !esiste(stato.committenti[c])) continue;
-    const val = valoreVoce(stato, v), x = cella(meseDi(v.data), c);
+    const val = valoreVoce(stato, v), dal = stato.committenti[c].contiDal;
+    const aperta = !v.fattura && val > 0 && (!dal || meseDi(v.data) >= dal) && v.data <= rif;
+    if (aperta) conto(c).daFatturare += val;
+    if (!v.data.startsWith(anno)) continue;
+    const x = cella(meseDi(v.data), c);
     x.ore += v.ore || 0; x.maturato += val;
+    if (v.fattura) x.fatturato += val; else if (aperta) x.daFatturare += val;
     conto(c).ore += v.ore || 0; conto(c).maturato += val;
+  }
+  for (const p of lista(stato.progetti)) {
+    if (!esiste(stato.committenti[p.committente])) continue;
+    for (const l of lavoriDi(p)) conto(p.committente).daFatturareFissi += contiLavoro(stato, p, l).daFatturare;
   }
   for (const f of lista(stato.fatture)) {
     if (!esiste(stato.committenti[f.committente])) continue;
-    const tot = totaleFattura(f);
-    if ((f.data || '').startsWith(anno)) {
-      const k = conto(f.committente);
-      k.imponibile += f.imponibile || 0; k.iva += f.iva || 0; k.bollo += f.bollo || 0; k.totale += tot; k.fatture++;
-      if (f.pagata) k.incassato += tot; else k.daIncassare += tot;
-    }
-    if (f.mese && perMese[f.mese]) {
-      const x = cella(f.mese, f.committente);
-      x.fatturato += f.imponibile || 0; x.fatture.push(f.id);
-      if (f.pagata) x.incassato += f.imponibile || 0;
-    }
+    const tot = totaleFattura(f), k = conto(f.committente);
+    if (!f.pagata) k.daIncassare += tot;
+    if (!(f.data || '').startsWith(anno)) continue;
+    k.imponibile += f.imponibile || 0; k.iva += f.iva || 0; k.bollo += f.bollo || 0; k.altro += f.altro || 0; k.totale += tot; k.fatture++;
+    if (f.pagata) k.incassato += tot;
   }
   const meseOggi = meseDi(rif);
   for (const m of mesi) {
     const riga = { mese: m, committenti: {} };
     for (const c of committenti(stato)) {
       const x = cella(m, c.id);
-      x.ore = arrotonda(x.ore); x.maturato = arrotonda(x.maturato); x.fatturato = arrotonda(x.fatturato);
-      const contato = !c.contiDal || m >= c.contiDal;
-      x.daFatturare = contato && m <= meseOggi ? arrotonda(Math.max(0, x.maturato - x.fatturato)) : 0;
-      x.stato = x.maturato === 0 && x.fatturato === 0 ? 'vuoto'
-        : !contato && x.fatturato === 0 ? 'chiuso'
-        : x.fatturato + 0.005 < x.maturato ? (m === meseOggi ? 'corso' : x.fatturato > 0 ? 'parziale' : 'daFatturare')
-        : x.incassato + 0.005 >= x.fatturato ? 'pagato' : 'fatturato';
-      conto(c.id).daFatturare += x.daFatturare;
+      for (const k of Object.keys(x)) x[k] = arrotonda(x[k]);
+      x.stato = x.maturato === 0 ? 'vuoto'
+        : x.daFatturare === 0 ? (x.fatturato > 0 ? 'fatturato' : 'chiuso')
+        : m === meseOggi ? 'corso' : x.fatturato > 0 ? 'parziale' : 'daFatturare';
       riga.committenti[c.id] = x;
     }
     out.mesi.push(riga);
