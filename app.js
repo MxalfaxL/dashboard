@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-12';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-12';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-12';
+import * as M from './motore.js?v=2026.11.28-13';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-13';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-13';
 
-const VERSIONE_APP = '2026.11.28-12';
+const VERSIONE_APP = '2026.11.28-13';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -599,18 +599,35 @@ function apriGiorno(data) {
 
 /* Il dettaglio di un mese per un committente: cliente per cliente, attività per attività. */
 function apriMese(c, mese) {
-  const elenco = M.voci(stato, { committente: c, dal: mese + '-01', al: M.fineMese(mese) }), tot = M.totali(stato, elenco);
+  const co = comm(c), elenco = M.voci(stato, { committente: c, dal: mese + '-01', al: M.fineMese(mese) }), tot = M.totali(stato, elenco);
   const x = M.economia(stato, mese.slice(0, 4)).mesi[Number(mese.slice(5)) - 1].committenti[c];
-  const gruppi = Object.entries(tot.progetti).sort((a, b) => b[1].valore - a[1].valore || b[1].ore - a[1].ore);
-  const riga = v => { const val = M.valoreVoce(stato, v); return `<button class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
+  /* il recap: le attività del mese ancora da fatturare, una riga per cliente come va in fattura */
+  const aperte = M.daFatturare(stato, c).filter(v => M.meseDi(v.data) === mese);
+  const righe = M.righeFattura(stato, c, aperte.length ? aperte : elenco.filter(v => M.valoreVoce(stato, v) > 0 && !prog(v.progetto)?.sospeso));
+  const k = M.calcolaFattura(co, M.arrotonda(righe.reduce((s, r) => s + r.importo, 0)));
+  const oreRecap = M.arrotonda(righe.reduce((s, r) => s + (r.unita === 'HH' ? r.quantita : 0), 0));
+  const sospese = elenco.filter(v => prog(v.progetto)?.sospeso && !v.fattura), totSospese = M.totali(stato, sospese);
+  const gruppi = Object.entries(tot.progetti).sort((a, b) => M.etichettaProgetto(prog(a[0])).localeCompare(M.etichettaProgetto(prog(b[0])), 'it'));
+  const riga = v => { const val = M.valoreVoce(stato, v); return `<button type="button" class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>
       <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span></button>`; };
-  apriFoglio(`<div class="foglio ${classeC(c)}" id="fMese" style="width:min(680px, calc(100vw - 32px))">${testaFoglio(`<span style="text-transform:capitalize">${M.nomeMese(mese)}</span> · ${esc(comm(c).nome)}`)}
+  const conto = (nome, v, forte = false) => v || forte ? `<div class="${forte ? 'forte' : ''}"><span>${nome}</span><b class="num">${eur(v)}</b></div>` : '';
+  apriFoglio(`<div class="foglio ${classeC(c)}" id="fMese" style="width:min(720px, calc(100vw - 32px))">${testaFoglio(`<span style="text-transform:capitalize">${M.nomeMese(mese)}</span> · ${esc(co.nome)}`)}
     <div class="corpo-f">
-      <div class="terna"><div><span>Ore</span><b class="num">${h(tot.ore)}</b></div><div><span>Già fatturato</span><b class="num">${eur(x.fatturato)}</b></div>
-        <div><span>Da fatturare</span><b class="num">${eur(x.daFatturare)}</b></div></div>
-      ${gruppi.map(([id, t]) => `<div><div class="sezione"><button type="button" class="link-mese" data-az="apri-cliente" data-id="${id}" style="font-size:15px">${esc(M.etichettaProgetto(prog(id)))}</button><b class="num">${h(t.ore)} ore · ${eur(t.valore)}</b></div>
-        <div class="lista">${elenco.filter(v => v.progetto === id).reverse().map(riga).join('')}</div></div>`).join('') || '<div class="niente">Nessuna attività in questo mese</div>'}
+      <div class="terna"><div><span>Ore del mese</span><b class="num">${h(tot.ore)}</b><small class="num">${M.oreInMinuti(tot.ore)} minuti</small></div>
+        <div><span>Già fatturato</span><b class="num">${eur(x.fatturato)}</b></div><div><span>Da fatturare</span><b class="num">${eur(x.daFatturare)}</b></div></div>
+      ${righe.length ? `<div><div class="sezione"><h3>${aperte.length ? 'Recap per la fattura' : 'Recap del mese, già fatturato'}</h3>
+          <button type="button" class="btn piccolo" data-az="mese-copia" data-c="${c}" data-mese="${mese}">${ic('copia')}Copia tutte</button></div>
+        <div class="righe-f"><div class="riga-f senza testa-f"><span style="text-align:left">Descrizione</span><span>Q.tà</span><span>Prezzo</span><span>Importo</span></div>
+          ${righe.map(r => `<div class="riga-f senza"><button type="button" class="descr" data-az="pr-copia-una" data-testo="${esc(r.descrizione)}" title="Tocca per copiare">${esc(r.descrizione)}</button>
+            <span class="num">${h(r.quantita)}${r.unita ? ' ' + r.unita : ''}</span><span class="num">${eur(r.prezzo)}</span><b class="num">${eur(r.importo)}</b></div>`).join('')}</div>
+        <div class="conti-f" style="margin-top:12px">${conto(`Netto${oreRecap ? ' · ' + h(oreRecap) + ' ore, ' + M.oreInMinuti(oreRecap) + ' minuti' : ''}`, k.imponibile, true)}${conto('IVA', k.iva)}${conto('Bollo', k.bollo)}${conto('Totale fattura', k.totale, true)}</div></div>`
+        : '<div class="niente">Nessuna attività da mettere in fattura in questo mese.</div>'}
+      ${sospese.length ? `<p class="piccolo muto">In sospeso, fuori dalla fattura: ${h(totSospese.ore)} ore (${[...new Set(sospese.map(v => prog(v.progetto).nome))].map(esc).join(', ')}).</p>` : ''}
+      <details class="piega"><summary>Il dettaglio, per te · ${elenco.length} attività</summary>
+        ${gruppi.map(([id, t]) => `<div class="sezione" style="margin-top:12px"><button type="button" class="link-mese" data-az="apri-cliente" data-id="${id}" style="font-size:15px">${esc(M.etichettaProgetto(prog(id)))}</button><b class="num">${h(t.ore)} ore · ${eur(t.valore)}</b></div>
+          <div class="lista">${elenco.filter(v => v.progetto === id).reverse().map(riga).join('')}</div>`).join('') || '<div class="niente">Nessuna attività in questo mese</div>'}
+      </details>
     </div>
     <footer><button type="button" class="btn" data-az="vedi-mese" data-c="${c}" data-mese="${mese}">Apri in Attività</button><span class="spazio"></span>
       ${x.daFatturare > 0 ? `<button type="button" class="btn primario grande" data-az="prepara" data-c="${c}">Prepara la fattura</button>` : ''}</footer></div>`);
@@ -1159,6 +1176,10 @@ const AZIONI = {
   'l-elimina': () => eliminaLavoro(),
   'apri-mese': b => apriMese(b.dataset.c, b.dataset.mese),
   'apri-giorno': b => apriGiorno(b.dataset.data),
+  'mese-copia': b => { const n = v => String(v).replace('.', ','), c = b.dataset.c, mese = b.dataset.mese;
+    const aperte = M.daFatturare(stato, c).filter(v => M.meseDi(v.data) === mese);
+    const righe = M.righeFattura(stato, c, aperte.length ? aperte : M.voci(stato, { committente: c, dal: mese + '-01', al: M.fineMese(mese) }).filter(v => M.valoreVoce(stato, v) > 0 && !prog(v.progetto)?.sospeso));
+    copia([['Descrizione', 'Quantità', 'Prezzo', 'Importo'], ...righe.map(r => [r.descrizione, n(r.quantita), n(r.prezzo), n(r.importo)])].map(r => r.join('\t')).join('\n'), 'Recap copiato'); },
   'vedi-mese': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese, committente: b.dataset.c, progetto: '', testo: '', senzaOre: false }; togliFoglio(); vai('attivita'); },
   'filtra-committente': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: b.dataset.id, progetto: '', testo: '', senzaOre: false }; vai('attivita'); },
   grafico: b => { ui.grafico = b.dataset.v; disegna(); },
