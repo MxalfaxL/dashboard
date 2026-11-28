@@ -367,11 +367,12 @@ export function righeFattura(stato, committente, elenco) {
 }
 
 const contoVuoto = () => ({ ore: 0, maturato: 0, imponibile: 0, iva: 0, bollo: 0, altro: 0, totale: 0, incassato: 0,
-  daIncassare: 0, daFatturare: 0, daFatturareFissi: 0, sospeso: 0, fatture: 0 });
+  daIncassare: 0, daFatturare: 0, daFatturareFissi: 0, sospeso: 0, fatture: 0, aOre: 0, aCorpo: 0 });
 
 /* Il quadro economico di un anno: totali e per committente, mese per mese.
    - maturato: quanto vale il lavoro a ore (e gli importi a corpo) registrato nell'anno
-   - imponibile / iva / bollo / altro / totale / incassato: dalle fatture emesse nell'anno
+   - imponibile / iva / bollo / altro / totale / incassato: dalle fatture emesse nell'anno;
+     aOre + aCorpo = imponibile: le righe a ore (unità HH) e tutto il resto
    - daIncassare: tutte le fatture non pagate, di qualsiasi anno
    - daFatturare: tutte le attività non ancora su una fattura (da `contiDal`), di qualsiasi anno;
      daFatturareFissi: quanto resta da fatturare dei lavori a prezzo fisso
@@ -408,6 +409,8 @@ export function economia(stato, anno, rif = oggi()) {
     if (!f.pagata) k.daIncassare += tot;
     if (!(f.data || '').startsWith(anno)) continue;
     k.imponibile += f.imponibile || 0; k.iva += f.iva || 0; k.bollo += f.bollo || 0; k.altro += f.altro || 0; k.totale += tot; k.fatture++;
+    const orarie = Math.min(f.imponibile || 0, (f.righe || []).filter(r => r.unita === 'HH').reduce((s, r) => s + (r.importo || 0), 0));
+    k.aOre += orarie; k.aCorpo += (f.imponibile || 0) - orarie;
     if (f.pagata) k.incassato += tot;
   }
   const meseOggi = meseDi(rif);

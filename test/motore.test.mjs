@@ -140,6 +140,11 @@ test('committenti solo per le fatture: restano nei conti, non dove si registrano
   assert.deepEqual(M.committentiAttivi(s).map(c => c.id), ['alfa', 'beta']);
   s = M.metti(s, 'fatture', { id: 'f9', committente: 'terzo', numero: '15', data: '2026-04-01', imponibile: 280, iva: 61.6, bollo: 0, pagata: true });
   assert.equal(M.economia(s, '2026').committenti.terzo.totale, 341.6);
+  // il netto si divide tra righe a ore e righe a corpo
+  s = M.metti(s, 'fatture', { id: 'f10', committente: 'alfa', numero: '16', data: '2026-05-01', imponibile: 1250, iva: 0, bollo: 2, pagata: true,
+    righe: [{ descrizione: 'Ore', quantita: 10, unita: 'HH', prezzo: 25, importo: 250 }, { descrizione: 'Configurazione', quantita: 1, unita: '', prezzo: 1000, importo: 1000 }] });
+  const k = M.economia(s, '2026').committenti.alfa;
+  assert.equal(k.aOre, 250); assert.equal(k.aCorpo, 1000); assert.equal(k.totale, 1252);
 });
 
 test('unione tra dispositivi: vince il più recente, le cancellazioni viaggiano', () => {

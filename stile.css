@@ -261,6 +261,15 @@ button.voce:hover, .voce.cliccabile:hover { background: var(--incavo); }
 .riga-f.spenta .descr, .riga-f.spenta > span, .riga-f.spenta > b { opacity: .4; text-decoration: line-through; }
 .riga-f.testa-f { border-top: 0; font-size: 12px; font-weight: 600; color: var(--ink-3); padding: 0 0 2px; }
 .riga-f.testa-f > span:nth-child(2) { text-align: left; }
+.conti-f { display: grid; gap: 6px; background: var(--incavo); border-radius: var(--raggio-s); padding: 14px 16px; }
+.conti-f > div { display: flex; justify-content: space-between; gap: 12px; color: var(--ink-2); }
+.conti-f > div b { font-weight: 600; color: var(--ink); }
+.conti-f > div.forte { color: var(--ink); font-weight: 600; } .conti-f > div.forte b { font-weight: 700; font-size: 17px; }
+.conti-f > div.forte:last-child { border-top: 1px solid var(--filo-forte); padding-top: 8px; margin-top: 2px; }
+.piega > summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--ink-2); padding: 10px 14px; background: var(--incavo); border-radius: var(--raggio-s); list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.piega > summary::-webkit-details-marker { display: none; }
+.piega > summary::after { content: "+"; font-size: 18px; font-weight: 500; color: var(--ink-3); }
+.piega[open] > summary::after { content: "−"; }
 .niente { color: var(--ink-3); font-size: 14px; padding: 10px 0; }
 .link-mese { font-weight: 620; text-decoration: underline; text-decoration-color: var(--filo-forte); text-underline-offset: 3px; }
 .link-mese:hover { text-decoration-color: var(--ink); }
