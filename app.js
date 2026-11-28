@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-14';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-14';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-14';
+import * as M from './motore.js?v=2026.11.28-15';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-15';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-15';
 
-const VERSIONE_APP = '2026.11.28-14';
+const VERSIONE_APP = '2026.11.28-15';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -454,10 +454,11 @@ function cliente(id) {
   for (const v of tutte) { const m = M.meseDi(v.data); if (gruppi.at(-1)?.mese !== m) gruppi.push({ mese: m, voci: [] }); gruppi.at(-1).voci.push(v); }
   if (ui.clienteMese.id !== id || !gruppi.some(g => g.mese === ui.clienteMese.mese)) ui.clienteMese = { id, mese: '' };
   const filtro = ui.clienteMese.mese, visibili = filtro ? gruppi.filter(g => g.mese === filtro) : gruppi;
-  const riga = v => { const val = M.valoreVoce(stato, v); return `<button class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
+  const riga = v => { const val = M.valoreVoce(stato, v); return `<div class="voce cliccabile" data-az="apri-voce" data-id="${v.id}" role="button" tabindex="0" style="grid-template-columns:44px minmax(0,1fr) auto auto">
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span>
       <span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
-      <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span></button>`; };
+      <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span>
+      <button class="btn tondo" data-az="duplica" data-id="${v.id}" title="Duplica: nuova attività uguale, con la data di oggi" aria-label="Duplica">${ic('copia')}</button></div>`; };
   return `<div class="testa"><div><button class="btn piccolo" data-az="indietro" style="margin-bottom:14px">${ic('sx')}Indietro</button>
         <p class="sopra" style="display:flex;align-items:center;gap:8px">${pallino(p.committente)}${esc(c?.nome || '')}${p.attivo ? '' : ' · non attivo'}</p>
         <h1 style="text-transform:none">${esc(M.etichettaProgetto(p))}</h1></div>
@@ -772,19 +773,20 @@ const numero = v => v == null || v === '' ? '' : String(v).replace('.', ',');
 /* --- registra ore / modifica attività --- */
 function apriVoce(dati = {}) {
   const esistente = dati.id ? stato.voci[dati.id] : null, cc = M.committentiAttivi(stato);
+  const pre = esistente || (dati.copiaDi ? stato.voci[dati.copiaDi] : null);          // da dove arrivano i campi già compilati
   if (!cc.length) { avvisa('Prima crea un committente'); return vai('impostazioni'); }
-  const p = prog(esistente?.progetto || dati.progetto);
+  const p = prog(pre?.progetto || dati.progetto), lavoroPre = pre ? M.lavoroDellaVoce(p, pre) : null;
   if (dati.committente && !comm(dati.committente)) delete dati.committente;
   const preferito = comm(pref.committente) && !comm(pref.committente).vuoto ? pref.committente : cc[0].id;
   bozza = {
     id: esistente?.id || null, data: esistente?.data || dati.data || M.oggi(),
     committente: p?.committente || dati.committente || preferito, progetto: p?.id || null,
-    lavoro: esistente ? (M.lavoroDellaVoce(p, esistente)?.id || null) : (p ? M.ultimoLavoro(stato, p) : null),
-    formazione: !!esistente?.formazione, nuovoProgetto: false,
-    bloccato: !!p && (!!esistente || !!dati.progetto),          // attività già di un cliente: si modifica solo l'attività
+    lavoro: esistente ? (lavoroPre?.id || null) : pre ? (lavoroPre && !lavoroPre.finito ? lavoroPre.id : null) : (p ? M.ultimoLavoro(stato, p) : null),
+    formazione: !!pre?.formazione, nuovoProgetto: false,
+    bloccato: !!p && (!!pre || !!dati.progetto),          // attività già di un cliente: si modifica solo l'attività
   };
   apriFoglio(`<form class="foglio" id="fVoce" novalidate>
-    <header><h2>${bozza.id ? 'Modifica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Dashboard ↗</a>'
+    <header><h2>${bozza.id ? 'Modifica attività' : dati.copiaDi ? 'Duplica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Dashboard ↗</a>'
       : `<button type="button" class="btn tondo" data-az="chiudi" aria-label="Chiudi">${ic('x')}</button>`}</header>
     <div class="corpo-f">
       <div><div class="etichetta" id="vQuando" style="margin-bottom:6px"></div>
@@ -798,20 +800,20 @@ function apriVoce(dati = {}) {
       <div id="vLavoriBlocco" hidden><div class="etichetta" style="margin-bottom:8px">Queste ore sono</div><div class="chips" id="vLavori"></div></div>
       <div><div class="etichetta" style="margin-bottom:8px">Ore</div>
         <div class="ore-riga"><button type="button" class="btn tondo" data-az="v-ore" data-n="-0.5" aria-label="Mezz'ora in meno">−</button>
-          <input class="ingresso" id="vOre" inputmode="decimal" placeholder="0,5" autocomplete="off" enterkeyhint="next" value="${esistente?.ore ? h(esistente.ore) : ''}" aria-label="Ore">
+          <input class="ingresso" id="vOre" inputmode="decimal" placeholder="0,5" autocomplete="off" enterkeyhint="next" value="${pre?.ore ? h(pre.ore) : ''}" aria-label="Ore">
           <button type="button" class="btn tondo" data-az="v-ore" data-n="0.5" aria-label="Mezz'ora in più">+</button></div>
         <div class="sotto-ore" style="margin-top:10px"><div class="chips">${[0.5, 1, 2, 4, 8].map(n => `<button type="button" class="chip" data-az="v-ore-fisse" data-n="${n}">${h(n)}</button>`).join('')}</div>
           <span class="anteprima num" id="vAnteprima"></span></div></div>
-      <div class="pila" style="gap:8px"><div class="riga" style="align-items:flex-end"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(esistente?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
-          <label class="campo" id="vTicketCampo" style="flex:0 0 112px" hidden><span>Ticket</span><input id="vTicket" value="${esc(esistente?.ticket || '')}" placeholder="N." autocomplete="off" enterkeyhint="done"></label></div>
-        <div class="suggeriti" id="vSuggeriti"></div></div>
-      <label class="campo"><span>Note</span><textarea id="vNote" rows="2" placeholder="Facoltative">${esc(esistente?.note || '')}</textarea></label>
+      <div class="pila" style="gap:8px"><div class="riga" style="align-items:flex-end"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(pre?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
+          <label class="campo" id="vTicketCampo" style="flex:0 0 112px" hidden><span>Ticket</span><input id="vTicket" value="${esc(pre?.ticket || '')}" placeholder="N." autocomplete="off" enterkeyhint="done"></label></div></div>
+      <label class="campo"><span>Note</span><textarea id="vNote" rows="2" placeholder="Facoltative">${esc(pre?.note || '')}</textarea></label>
       <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
         <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${bozza.formazione}" data-az="v-formazione" id="vFormazione"></button>Formazione</label>
-        <label class="campo" style="max-width:190px"><input id="vImporto" inputmode="decimal" placeholder="Importo a corpo €" value="${numero(esistente?.importo)}" autocomplete="off" aria-label="Importo a corpo in euro"></label></div>
+        <label class="campo" style="max-width:190px"><input id="vImporto" inputmode="decimal" placeholder="Importo a corpo €" value="${numero(pre?.importo)}" autocomplete="off" aria-label="Importo a corpo in euro"></label></div>
       ${SOLO ? '<div id="vDelGiorno"></div>' : ''}
     </div>
     <footer>${bozza.id ? `<button type="button" class="btn pericolo" data-az="v-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
+      ${bozza.id ? `<button type="button" class="btn" data-az="v-duplica" title="Apre una nuova attività uguale a questa, con la data di oggi">${ic('copia')}Duplica</button>` : ''}
       ${bozza.id || SOLO ? '' : '<button type="button" class="btn" data-az="v-salva-nuova">Salva e nuova</button>'}
       ${bozza.id && SOLO ? '<button type="button" class="btn" data-az="v-annulla">Annulla</button>' : ''}
       <button class="btn primario grande" type="submit">Salva</button></footer></form>`);
@@ -1234,6 +1236,8 @@ const AZIONI = {
   'v-progetto': b => { bozza.progetto = b.dataset.id; bozza.lavoro = M.ultimoLavoro(stato, prog(b.dataset.id)); bozza.nuovoProgetto = false; aggiornaFoglioVoce(); if (!$('#vOre').value) $('#vOre').focus(); },
   'v-lavoro': b => { bozza.lavoro = b.dataset.id || null; aggiornaFoglioVoce(); },
   'v-sblocca': () => { bozza.bloccato = false; aggiornaFoglioVoce(); },
+  'v-duplica': () => apriVoce({ copiaDi: bozza.id }),
+  duplica: b => apriVoce({ copiaDi: b.dataset.id }),
   'v-nuovo-progetto': () => { bozza.nuovoProgetto = true; aggiornaFoglioVoce(); },
   'v-ore': b => { const n = Math.max(0, (M.leggiOre($('#vOre').value) || 0) + Number(b.dataset.n)); $('#vOre').value = n ? h(n) : ''; aggiornaAnteprima(); },
   'v-ore-fisse': b => { $('#vOre').value = h(Number(b.dataset.n)); aggiornaAnteprima(); if (!$('#vDescr').value && matchMedia('(hover: hover)').matches) $('#vDescr').focus(); },
