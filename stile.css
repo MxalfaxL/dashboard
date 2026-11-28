@@ -224,6 +224,8 @@ button.voce:hover, .voce.cliccabile:hover { background: var(--incavo); }
 .voce .nota { color: var(--ink-3); font-size: 12.5px; font-style: italic; }
 .etichetta-f { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); background: var(--incavo-2); padding: 1px 6px; border-radius: 5px; margin-right: 6px; }
 .promemoria { box-shadow: var(--ombra), 0 0 0 1.5px color-mix(in srgb, var(--attenzione) 70%, transparent); background: color-mix(in srgb, var(--attenzione) 7%, var(--carta)); }
+.promemoria.blu { box-shadow: var(--ombra), 0 0 0 1.5px color-mix(in srgb, var(--blu) 55%, transparent); background: color-mix(in srgb, var(--blu) 8%, var(--carta)); }
+.etichetta-f.inserire { background: color-mix(in srgb, var(--blu) 22%, var(--carta)); color: var(--ink); }
 .bollo { font: 700 11px/1 system-ui; font-style: normal; padding: 3px 6px; border-radius: 99px; background: var(--attenzione); color: #0b0b0b; min-width: 18px; text-align: center; }
 .nav-voce .bollo { margin-left: auto; } .nav-voce .bollo + kbd { margin-left: 6px; }
 .tab button { position: relative; } .tab .bollo { position: absolute; top: 2px; left: calc(50% + 6px); }

@@ -233,3 +233,21 @@ test('cliente in sospeso: le ore si registrano ma non entrano nel da fatturare',
   assert.equal(e.mesi[10].committenti.alfa.stato, 'sospeso');
   assert.deepEqual(M.daFatturare(s, 'alfa'), []);
 });
+
+test('cliente con una riga di fattura per ogni attività (demo e lead)', () => {
+  let s = statoProva();
+  s = M.metti(s, 'progetti', { ...M.nuovoProgetto('beta', 'Demo e lead'), id: 'demo', rigaPerAttivita: true }, 2);
+  s = M.metti(s, 'voci', { id: 'd1', data: '2026-11-04', progetto: 'demo', ore: 1.5, importo: null, descr: 'Rossi - Demo CRM', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'd2', data: '2026-11-06', progetto: 'demo', ore: 1, importo: null, descr: 'Bianchi - Demo Books', note: '' }, 2);
+  const righe = M.righeFattura(s, 'beta', M.daFatturare(s, 'beta').filter(v => v.progetto === 'demo'));
+  assert.deepEqual(righe.map(r => [r.descrizione, r.quantita, r.unita, r.prezzo, r.importo]), [['Rossi - Demo CRM', 1.5, 'HH', 20, 30], ['Bianchi - Demo Books', 1, 'HH', 20, 20]]);
+});
+
+test('da inserire nel file del committente: solo per chi lo chiede, finché non la segni', () => {
+  let s = statoProva();
+  assert.deepEqual(M.daInserire(s), []);
+  s = M.metti(s, 'committenti', { ...s.committenti.beta, conInserimento: true }, 9);
+  assert.deepEqual(M.daInserire(s).map(v => v.id), ['v3', 'v4', 'v6']);       // solo le attività di Beta
+  s = M.metti(s, 'voci', { ...s.voci.v3, inserita: true }, 9);
+  assert.deepEqual(M.voci(s, { daInserire: true }).map(v => v.id), ['v6', 'v4']);
+});

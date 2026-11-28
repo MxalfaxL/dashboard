@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-21';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-21';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-21';
+import * as M from './motore.js?v=2026.11.28-22';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-22';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-22';
 
-const VERSIONE_APP = '2026.11.28-21';
+const VERSIONE_APP = '2026.11.28-22';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -72,7 +72,7 @@ const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['p
   ['economia', 'Economia', 'euro'], ['impostazioni', 'Impostazioni', 'regola']];
 let vista = 'home', idVista = null;     // idVista: il cliente aperto, quando vista è 'cliente'
 const ui = {
-  f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false },
+  f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false, daInserire: false },
   grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', clienteMese: { id: null, mese: '' }, cercaProgetti: '', meseHome: null, anno: M.oggi().slice(0, 4),
 };
 let bozza = null;          // la voce aperta nel foglio
@@ -220,7 +220,8 @@ function home() {
 
 const etichetteVoce = v => {
   const l = M.lavoroDellaVoce(prog(v.progetto), v);
-  return (l ? `<span class="etichetta-f">${esc(l.nome)}</span>` : '') + (v.formazione ? '<span class="etichetta-f">Formazione</span>' : '') + (v.ticket ? `<span class="etichetta-f">Ticket ${esc(v.ticket)}</span>` : '');
+  return (l ? `<span class="etichetta-f">${esc(l.nome)}</span>` : '') + (v.formazione ? '<span class="etichetta-f">Formazione</span>' : '') + (v.ticket ? `<span class="etichetta-f">Ticket ${esc(v.ticket)}</span>` : '')
+    + (M.vaInserita(stato, v) ? '<span class="etichetta-f inserire">Da inserire</span>' : '');
 };
 /* A colpo d'occhio: già in fattura (non si tocca più a cuor leggero) oppure ancora da fatturare. */
 function segnoFattura(v) {
@@ -260,12 +261,15 @@ function schedaMonte(x) {
 
 /* Le attività segnate senza ore: restano in cima finché non le completi. */
 function promemoria() {
-  const mancanti = M.senzaOre(stato);
-  if (!mancanti.length) return '';
-  return `<section class="scheda promemoria"><header><h2>${mancanti.length === 1 ? 'Un\'attività senza ore' : mancanti.length + ' attività senza ore'}</h2>
+  const mancanti = M.senzaOre(stato), inserire = M.daInserire(stato);
+  const senzaOre = !mancanti.length ? '' : `<section class="scheda promemoria"><header><h2>${mancanti.length === 1 ? 'Un\'attività senza ore' : mancanti.length + ' attività senza ore'}</h2>
       ${mancanti.length > 3 ? '<button class="btn piccolo" data-az="vedi-senza-ore">Vedi tutte</button>' : ''}</header>
     <p class="piccolo tenue" style="margin:-10px 0 6px">Le hai registrate senza sapere quanto sarebbero durate. Tocca per aggiungere le ore.</p>
     <div class="lista">${mancanti.slice(0, 3).map(rigaVoce).join('')}</div></section>`;
+  const nomi = [...new Set(inserire.map(v => comm(prog(v.progetto)?.committente)?.nome))].filter(Boolean).join(' e ');
+  const daInserire = !inserire.length ? '' : `<section class="scheda promemoria blu"><header style="margin:0"><h2>${inserire.length === 1 ? 'Un\'attività da inserire' : inserire.length + ' attività da inserire'} nel file di ${esc(nomi)}</h2>
+      <button class="btn piccolo" data-az="vedi-da-inserire">Vedi e segna</button></header></section>`;
+  return senzaOre + daInserire;
 }
 
 /* ---------- grafico a colonne degli ultimi 12 mesi ---------- */
@@ -343,11 +347,11 @@ function intervalloFiltro() {
   if (f.periodo === 'date') return { dal: f.dal || undefined, al: f.al || undefined };
   return {};
 }
-const elencoFiltrato = () => M.voci(stato, { ...(ui.f.senzaOre ? { senzaOre: true } : intervalloFiltro()), committente: ui.f.committente, progetto: ui.f.progetto, testo: ui.f.testo });
+const elencoFiltrato = () => M.voci(stato, { ...(ui.f.senzaOre ? { senzaOre: true } : ui.f.daInserire ? { daInserire: true } : intervalloFiltro()), committente: ui.f.committente, progetto: ui.f.progetto, testo: ui.f.testo });
 const dataPerFile = k => `${Number(k.slice(8))} ${M.MESI[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
 function titoloFiltro() {
   const f = ui.f, chi = f.progetto ? M.etichettaProgetto(prog(f.progetto)) : f.committente ? comm(f.committente)?.nome : '';
-  const quando = f.senzaOre ? 'da completare' : f.periodo === 'mese' ? M.nomeMese(f.mese) : f.periodo === 'anno' ? f.anno
+  const quando = f.senzaOre ? 'da completare' : f.daInserire ? 'da inserire' : f.periodo === 'mese' ? M.nomeMese(f.mese) : f.periodo === 'anno' ? f.anno
     : f.periodo === 'date' && (f.dal || f.al) ? [f.dal && 'dal ' + dataPerFile(f.dal), f.al && 'al ' + dataPerFile(f.al)].filter(Boolean).join(' ') : '';
   return ['Ore', chi, quando].filter(Boolean).join(' ');
 }
@@ -361,7 +365,7 @@ function attivita() {
   return `<div class="testa"><div><p class="sopra">Tutto quello che hai registrato</p><h1>Attività</h1></div>
       <div class="azioni nascondi-tel"><button class="btn primario grande" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
   <div class="filtri">
-    <div class="segmenti" ${f.senzaOre ? 'style="opacity:.45" title="Con «Senza ore» il periodo non conta"' : ''}>${seg('periodo', 'mese', 'Mese')}${seg('periodo', 'anno', 'Anno')}${seg('periodo', 'tutto', 'Tutto')}${seg('periodo', 'date', 'Date')}</div>
+    <div class="segmenti" ${f.senzaOre || f.daInserire ? 'style="opacity:.45" title="Con questo filtro il periodo non conta"' : ''}>${seg('periodo', 'mese', 'Mese')}${seg('periodo', 'anno', 'Anno')}${seg('periodo', 'tutto', 'Tutto')}${seg('periodo', 'date', 'Date')}</div>
     ${f.periodo === 'mese' || f.periodo === 'anno' ? `<div class="passo"><button data-az="periodo-passo" data-n="-1" aria-label="Precedente">${ic('sx')}</button>
       ${f.periodo === 'mese' ? `<button class="etichetta-mese" data-az="scegli-mese" data-per="attivita" title="Scegli un mese">${M.nomeMese(f.mese)}</button>` : `<span>${f.anno}</span>`}<button data-az="periodo-passo" data-n="1" aria-label="Successivo">${ic('dx')}</button></div>` : ''}
     ${f.periodo === 'date' ? `<input type="date" class="ingresso" data-filtro="dal" value="${f.dal}" aria-label="Dal"><input type="date" class="ingresso" data-filtro="al" value="${f.al}" aria-label="Al">` : ''}
@@ -369,6 +373,7 @@ function attivita() {
     <select class="ingresso" data-filtro="progetto" aria-label="Progetto"><option value="">Tutti i progetti</option>
       ${opzioni.map(p => `<option value="${p.id}" ${f.progetto === p.id ? 'selected' : ''}>${esc(M.etichettaProgetto(p))}</option>`).join('')}</select>
     ${mancanti ? `<button class="chip ${f.senzaOre ? 'su' : ''}" data-az="filtro-senza-ore" style="--c:var(--attenzione)">Senza ore <b class="num">${mancanti}</b></button>` : ''}
+    ${M.daInserire(stato).length || f.daInserire ? `<button class="chip ${f.daInserire ? 'su' : ''}" data-az="filtro-da-inserire" style="--c:var(--blu)">Da inserire <b class="num">${M.daInserire(stato).length}</b></button>` : ''}
     <input type="search" class="ingresso cerca" data-filtro="testo" value="${esc(f.testo)}" placeholder="Cerca in attività, ticket e note…" aria-label="Cerca">
   </div>
   <div id="risultati">${risultati()}</div>`;
@@ -382,7 +387,10 @@ function risultati() {
   const lista = giorni.map(g => `<section class="giorno"><header><span>${M.dataLunga(g.data, g.data.slice(0, 4) !== M.oggi().slice(0, 4))}</span>
       <span class="num">${h(M.arrotonda(g.voci.reduce((s, v) => s + (v.ore || 0), 0)))} h</span></header>
       <div class="scheda lista" style="padding:6px 18px">${g.voci.map(rigaVoceGiorno).join('')}</div></section>`).join('');
-  return `<section class="scheda">
+  const blocco = ui.f.daInserire && elenco.length ? `<div class="scheda promemoria blu" style="margin-bottom:16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <span>Queste attività non sono ancora nel file del committente. Aprine una per segnarla, oppure segnale tutte insieme.</span>
+      <button class="btn primario" data-az="segna-inserite">Segna tutte come inserite</button></div>` : '';
+  return `${blocco}<section class="scheda">
       <div class="somma"><div class="voce-s"><span>Ore</span><div class="grande num">${h(tot.ore)}<small>h</small></div></div>
         ${pref.conImporti ? `<div class="voce-s"><span>Valore</span><b class="num">${eur(tot.valore)}</b></div>` : ''}
         <div class="voce-s"><span>Attività</span><b class="num">${tot.voci}</b></div><div class="voce-s"><span>Giorni</span><b class="num">${tot.giorni}</b></div>
@@ -821,7 +829,7 @@ function apriVoce(dati = {}) {
     id: esistente?.id || null, data: esistente?.data || dati.data || M.oggi(),
     committente: p?.committente || dati.committente || preferito, progetto: p?.id || null,
     lavoro: esistente ? (lavoroPre?.id || null) : pre ? (lavoroPre && !lavoroPre.finito ? lavoroPre.id : null) : (p ? M.ultimoLavoro(stato, p) : null),
-    formazione: !!pre?.formazione, nuovoProgetto: false,
+    formazione: !!pre?.formazione, nuovoProgetto: false, inserita: !!esistente?.inserita,
     bloccato: !!p && (!!pre || !!dati.progetto),          // attività già di un cliente: si modifica solo l'attività
   };
   apriFoglio(`<form class="foglio" id="fVoce" novalidate>
@@ -851,6 +859,7 @@ function apriVoce(dati = {}) {
       <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
         <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${bozza.formazione}" data-az="v-formazione" id="vFormazione"></button>Formazione</label>
         <label class="campo" style="max-width:190px"><input id="vImporto" inputmode="decimal" placeholder="Importo a corpo €" value="${numero(pre?.importo)}" autocomplete="off" aria-label="Importo a corpo in euro"></label></div>
+      <label class="spunta" id="vInseritaBlocco" hidden><button type="button" class="interruttore" role="switch" aria-checked="${!!esistente?.inserita}" data-az="v-inserita" id="vInserita"></button><span id="vInseritaTesto">Già inserita nel loro file</span></label>
       ${SOLO ? '<div id="vDelGiorno"></div>' : ''}
     </div>
     <footer>${bozza.id ? `<button type="button" class="btn pericolo" data-az="v-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
@@ -886,6 +895,8 @@ function aggiornaFoglioVoce() {
   $('#vLavori').innerHTML = aperti.length ? `<button type="button" class="chip ${bozza.lavoro ? '' : 'su'}" data-az="v-lavoro" data-id="">Assistenza a ore</button>` +
     aperti.map(l => `<button type="button" class="chip ${l.id === bozza.lavoro ? 'su' : ''}" data-az="v-lavoro" data-id="${l.id}">${esc(l.nome)} <span class="muto" style="font-weight:450">· prezzo fisso</span></button>`).join('') : '';
   $('#vTicketCampo').hidden = !comm(bozza.committente)?.conTicket && !$('#vTicket').value;
+  $('#vInseritaBlocco').hidden = !comm(bozza.committente)?.conInserimento;
+  $('#vInseritaTesto').textContent = `Già inserita nel file di ${comm(bozza.committente)?.nome || ''}`;
   aggiornaAnteprima(); aggiornaSuggeriti();
   if (SOLO) {
     const delGiorno = M.voci(stato, { dal: bozza.data, al: bozza.data });
@@ -923,7 +934,7 @@ function salvaVoce(ancora = false) {
   const descr = $('#vDescr').value.trim();
   if (!ore && importo == null && !descr) { $('#vDescr').focus(); return avvisa('Senza ore serve almeno l\'attività: le ore le aggiungi dopo'); }
   const v = { ...(bozza.id ? { fattura: stato.voci[bozza.id]?.fattura || null } : {}), id: bozza.id || M.nuovoId('v'), data, progetto: bozza.progetto, lavoro: bozza.lavoro || null, ore: ore || 0, formazione: bozza.formazione,
-    importo, descr, ticket: $('#vTicket').value.trim(), note: $('#vNote').value.trim() };
+    importo, descr, ticket: $('#vTicket').value.trim(), note: $('#vNote').value.trim(), inserita: !!bozza.inserita };
   const prima = bozza.id ? stato.voci[bozza.id] : null;
   if (prima?.fattura && (prima.ore !== v.ore || (prima.importo ?? null) !== (v.importo ?? null) || prima.progetto !== v.progetto || !!prima.formazione !== !!v.formazione || (prima.lavoro || null) !== v.lavoro)
     && !confirm(`Questa attività è già nella fattura n. ${stato.fatture[prima.fattura]?.numero || ''}.\nStai cambiando ore, importo o cliente: la fattura resta com'è e i conti potrebbero non tornare più.\n\nSalvare lo stesso?`)) return;
@@ -967,6 +978,7 @@ function apriProgetto(id, nuovo = {}) {
       <label class="campo"><span>Note</span><textarea id="pNote" rows="2">${esc(p.note || '')}</textarea></label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="commuta" id="pAttivo"></button>Attivo: compare quando registri le ore</label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.sospeso}" data-az="commuta" id="pSospeso"></button>In sospeso: segno le ore, ma decido dopo come fatturarle</label>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.rigaPerAttivita}" data-az="commuta" id="pRigaAtt"></button>In fattura una riga per ogni attività, con la sua descrizione</label>
     </div>
     <footer>${id ? `<button type="button" class="btn pericolo" data-az="p-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
       <button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
@@ -980,7 +992,7 @@ function salvaProgetto(inSilenzio = false) {
   const p = { ...base, nome, committente: $('#pCommittente').value,
     tariffa: M.leggiEuro($('#pTariffa').value), tariffaFormazione: M.leggiEuro($('#pTariffaF').value),
     monteOre: M.leggiEuro($('#pMonte').value), monteDal: $('#pMonteDal').value || null,
-    note: $('#pNote').value.trim(), attivo: $('#pAttivo').getAttribute('aria-checked') === 'true', sospeso: $('#pSospeso').getAttribute('aria-checked') === 'true' };
+    note: $('#pNote').value.trim(), attivo: $('#pAttivo').getAttribute('aria-checked') === 'true', sospeso: $('#pSospeso').getAttribute('aria-checked') === 'true', rigaPerAttivita: $('#pRigaAtt').getAttribute('aria-checked') === 'true' };
   if (M.canonico({ ...p, t: 0 }) !== M.canonico({ ...base, t: 0 }) || !id) salva('progetti', p);
   ui.tabProgetti = p.committente;
   if (!inSilenzio) { chiudiFoglio(); disegna(); avvisa(id ? 'Salvato' : 'Cliente creato'); }
@@ -1132,6 +1144,7 @@ function apriCommittente(id) {
       <p class="piccolo muto" style="margin-top:-8px">I mesi precedenti risultano chiusi, senza dover registrare le vecchie fatture.</p>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conMinuti}" data-az="commuta" id="cMinuti"></button>Nelle esportazioni aggiungi anche i minuti</label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conTicket}" data-az="commuta" id="cTicket"></button>Chiedi il numero di ticket per ogni attività</label>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conInserimento}" data-az="commuta" id="cInserimento"></button>Ha un suo file dove riporto le attività: ricordami quali sono da inserire</label>
       <div><div class="sezione"><h3>Righe di fattura</h3></div>
         <div class="pila" style="gap:10px">${campo('cRiga', 'Testo per le ore', c.rigaFattura || '', 'placeholder="Consulenza - Cliente {cliente}"')}
           ${campo('cRigaF', 'Testo per la formazione', c.rigaFormazione || '', 'placeholder="Formazione - Cliente {cliente}"')}
@@ -1148,7 +1161,7 @@ function salvaCommittente() {
   if (!nome) { $('#cNome').focus(); return avvisa('Scrivi il nome'); }
   const c = { ...(id ? comm(id) : M.nuovoCommittente(stato, nome)), nome, colore: f.dataset.colore, tariffa: M.leggiEuro($('#cTariffa').value) || 0,
     tariffaFormazione: M.leggiEuro($('#cTariffaF').value), iva: M.leggiEuro($('#cIva').value) || 0, bollo: M.leggiEuro($('#cBollo').value) || 0,
-    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true', conTicket: $('#cTicket').getAttribute('aria-checked') === 'true',
+    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true', conTicket: $('#cTicket').getAttribute('aria-checked') === 'true', conInserimento: $('#cInserimento').getAttribute('aria-checked') === 'true',
     rigaFattura: $('#cRiga').value.trim(), rigaFormazione: $('#cRigaF').value.trim(), rigaCorpo: $('#cRigaC').value.trim(), righePerMese: $('#cPerMese').getAttribute('aria-checked') === 'true',
     soloFatture: $('#cSolo').getAttribute('aria-checked') === 'true' };
   salva('committenti', c); chiudiFoglio(); disegna(); avvisa(id ? 'Committente aggiornato' : 'Committente creato');
@@ -1248,8 +1261,14 @@ const AZIONI = {
   tabella: () => { ui.tabella = !ui.tabella; disegna(); },
   'filtra-progetto': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: prog(b.dataset.id).committente, progetto: b.dataset.id, testo: '' }; vai('attivita'); },
   'filtra-progetto-qui': b => { ui.f.progetto = ui.f.progetto === b.dataset.id ? '' : b.dataset.id; disegna(); },
-  filtro: b => { ui.f[b.dataset.campo] = b.dataset.v; if (b.dataset.campo === 'committente') ui.f.progetto = ''; if (b.dataset.campo === 'periodo') ui.f.senzaOre = false; disegna(); },
-  'filtro-senza-ore': () => { ui.f.senzaOre = !ui.f.senzaOre; disegna(); },
+  filtro: b => { ui.f[b.dataset.campo] = b.dataset.v; if (b.dataset.campo === 'committente') ui.f.progetto = ''; if (b.dataset.campo === 'periodo') { ui.f.senzaOre = false; ui.f.daInserire = false; } disegna(); },
+  'filtro-senza-ore': () => { ui.f.senzaOre = !ui.f.senzaOre; ui.f.daInserire = false; disegna(); },
+  'filtro-da-inserire': () => { ui.f.daInserire = !ui.f.daInserire; ui.f.senzaOre = false; disegna(); },
+  'vedi-da-inserire': () => { ui.f = { ...ui.f, daInserire: true, senzaOre: false, committente: '', progetto: '', testo: '' }; vai('attivita'); },
+  'segna-inserite': () => { const elenco = elencoFiltrato().filter(v => M.vaInserita(stato, v)); elenco.forEach(v => salva('voci', { ...v, inserita: true }));
+    ui.f.daInserire = M.daInserire(stato).length > 0; disegna();
+    avvisa(`${elenco.length} attività segnate come inserite`, { nome: 'Annulla', fai: () => { elenco.forEach(v => salva('voci', { ...stato.voci[v.id], inserita: false })); disegna(); } }); },
+  'v-inserita': b => { bozza.inserita = commuta(b); },
   'vedi-senza-ore': () => { ui.f = { ...ui.f, senzaOre: true, committente: '', progetto: '', testo: '' }; vai('attivita'); },
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
   'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },

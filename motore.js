@@ -2,13 +2,13 @@
    Date come stringhe AAAA-MM-GG in ora locale, mesi come AAAA-MM.
 
    Stato:
-     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket,
+     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket, conInserimento,
                         rigaFattura, rigaFormazione, rigaCorpo, righePerMese, soloFatture, ordine, t} }
-     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso,
+     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso, rigaPerAttivita,
                         lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
                  Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
                  prezzo fisso (`lavori`). Una voce con `lavoro` va su quel lavoro, senza va a ore.
-     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, note, fattura, t} }
+     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, note, fattura, inserita, t} }
                  (ore 0 senza importo = attività registrata ma con le ore ancora da inserire)
      fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, altro, pagata, dataPagamento,
                         righe: [{descrizione, quantita, unita, prezzo, importo}], note, t} }
@@ -203,7 +203,12 @@ export const oreMancanti = v => !(v.ore > 0) && v.importo == null;
 /* Quelle da completare, dalla più vecchia: sono il promemoria. */
 export const senzaOre = stato => lista(stato.voci).filter(oreMancanti).sort((a, b) => a.data.localeCompare(b.data) || (a.t || 0) - (b.t || 0));
 
-/* Le voci dalla più recente; filtro: {committente, progetto, dal, al, testo, senzaOre}. */
+/* Per i committenti con `conInserimento` (hanno un loro file dove riportare le attività):
+   l'attività è ancora da inserire finché non la segni come inserita. */
+export const vaInserita = (stato, v) => !v.inserita && !!stato.committenti[stato.progetti[v.progetto]?.committente]?.conInserimento;
+export const daInserire = stato => lista(stato.voci).filter(v => vaInserita(stato, v)).sort((a, b) => a.data.localeCompare(b.data) || (a.t || 0) - (b.t || 0));
+
+/* Le voci dalla più recente; filtro: {committente, progetto, dal, al, testo, senzaOre, daInserire}. */
 export function voci(stato, f = {}) {
   const cerca = (f.testo || '').trim().toLowerCase();
   return lista(stato.voci).filter(v => {
@@ -213,6 +218,7 @@ export function voci(stato, f = {}) {
     if (f.dal && v.data < f.dal) return false;
     if (f.al && v.data > f.al) return false;
     if (f.senzaOre && !oreMancanti(v)) return false;
+    if (f.daInserire && !vaInserita(stato, v)) return false;
     if (cerca && !`${v.descr || ''} ${v.note || ''} ${v.ticket || ''} ${p?.nome || ''} ${p?.dettaglio || ''}`.toLowerCase().includes(cerca)) return false;
     return true;
   }).sort((a, b) => b.data.localeCompare(a.data) || (b.t || 0) - (a.t || 0));
@@ -339,7 +345,7 @@ export function daFatturare(stato, committente, finoA) {
 /* Le righe da copiare in fattura: una per cliente e tariffa (ore × prezzo), più una per ogni importo a corpo.
    Il testo segue il modello del committente: {cliente} {ore} {minuti}. */
 export function righeFattura(stato, committente, elenco) {
-  const c = stato.committenti[committente] || {}, gruppi = new Map(), aCorpo = [];
+  const c = stato.committenti[committente] || {}, gruppi = new Map(), aCorpo = [], singole = [];
   const maiuscola = x => x[0].toUpperCase() + x.slice(1);
   const periodo = mesi => {                                  // «Novembre 2026», «Settembre e Ottobre 2026»
     const nomi = mesi.map(m => maiuscola(nomeMese(m, false))), anni = [...new Set(mesi.map(m => m.slice(0, 4)))];
@@ -350,10 +356,15 @@ export function righeFattura(stato, committente, elenco) {
   for (const v of elenco) {
     const p = stato.progetti[v.progetto];
     if (v.importo != null) {
-      aCorpo.push({ descrizione: [p?.nome, v.descr].filter(Boolean).join(' - '), quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
+      aCorpo.push({ descrizione: (p?.rigaPerAttivita ? [v.descr] : [p?.nome, v.descr]).filter(Boolean).join(' - ') || p?.nome || '', quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
       continue;
     }
     const tariffa = tariffaDi(stato, p, v.formazione);
+    if (p?.rigaPerAttivita) {                                // es. «Demo e lead»: in fattura ogni attività ha la sua riga, col suo testo
+      const ore = arrotonda(v.ore || 0);
+      singole.push({ descrizione: v.descr || p.nome, quantita: ore, unita: 'HH', prezzo: tariffa, importo: arrotonda(ore * tariffa), voci: [v.id], progetto: v.progetto });
+      continue;
+    }
     const k = `${v.progetto}|${tariffa}|${v.formazione ? 'f' : ''}|${c.righePerMese ? meseDi(v.data) : ''}`;
     const g = gruppi.get(k) || { progetto: v.progetto, tariffa, formazione: !!v.formazione, ore: 0, voci: [], mesi: new Set(), primo: v.data };
     g.ore += v.ore || 0; g.voci.push(v.id); g.mesi.add(meseDi(v.data)); gruppi.set(k, g);
@@ -363,7 +374,7 @@ export function righeFattura(stato, committente, elenco) {
     const modello = g.formazione ? (c.rigaFormazione || 'Formazione - Cliente {cliente}') : (c.rigaFattura || 'Consulenza - Cliente {cliente}');
     return { descrizione: testo(modello, p, g), quantita: g.ore, unita: 'HH', prezzo: g.tariffa, importo: arrotonda(g.ore * g.tariffa), voci: g.voci, progetto: g.progetto, primo: g.primo };
   }).sort((a, b) => c.righePerMese ? a.primo.slice(0, 7).localeCompare(b.primo.slice(0, 7)) || b.importo - a.importo : b.importo - a.importo || a.descrizione.localeCompare(b.descrizione, 'it'));
-  return [...orarie.map(({ primo, ...r }) => r), ...aCorpo];
+  return [...orarie.map(({ primo, ...r }) => r), ...singole, ...aCorpo];
 }
 
 const contoVuoto = () => ({ ore: 0, maturato: 0, imponibile: 0, iva: 0, bollo: 0, altro: 0, totale: 0, incassato: 0,
