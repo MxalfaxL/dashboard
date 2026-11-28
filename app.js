@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-19';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-19';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-19';
+import * as M from './motore.js?v=2026.11.28-20';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-20';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-20';
 
-const VERSIONE_APP = '2026.11.28-19';
+const VERSIONE_APP = '2026.11.28-20';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -743,7 +743,7 @@ function sganciaFattura(id) {
 
 /* ---------- impostazioni ---------- */
 function impostazioni() {
-  const tutti = M.committenti(stato), cc = tutti.filter(c => !c.soloFatture), soli = tutti.filter(c => c.soloFatture), tokenTimbro = (leggiJson('timbro.github') || {}).token;
+  const tutti = M.committenti(stato), cc = tutti.filter(c => !c.soloFatture), soli = tutti.filter(c => c.soloFatture);
   return `<div class="testa"><div><p class="sopra">Committenti, tariffe e sincronizzazione</p><h1>Impostazioni</h1></div></div>
   <div class="pila" style="max-width:760px">
     <section class="scheda"><header><h2>Committenti</h2><button class="btn piccolo" data-az="nuovo-committente">${ic('piu')}Nuovo</button></header>
@@ -757,7 +757,6 @@ function impostazioni() {
         <label class="campo"><span>Repository dei dati</span><input id="gRepo" value="${esc(git.repo)}" autocomplete="off" autocapitalize="off"></label></div>
         <label class="campo"><span>Token</span><input id="gToken" type="password" autocomplete="off" placeholder="${git.token ? '•••••• salvato su questo dispositivo' : 'github_pat_…'}"></label>
         <div class="azioni"><button class="btn primario" type="submit">${collegato() ? 'Aggiorna collegamento' : 'Collega'}</button>
-          ${!collegato() && tokenTimbro ? '<button class="btn" type="button" data-az="token-timbro">Usa il token di Timbro</button>' : ''}
           ${collegato() ? '<button class="btn" type="button" data-az="sincronizza">Sincronizza ora</button><button class="btn pericolo" type="button" data-az="scollega">Scollega</button>' : ''}</div>
         <p class="piccolo" id="esitoGit" role="status"></p>
         <p class="piccolo muto">Il token si crea su <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub ↗</a>: «Fine-grained», solo il repository <b>${esc(git.repo)}</b>, permesso «Contents: Read and write».</p></form></section>
@@ -1254,7 +1253,6 @@ const AZIONI = {
   animazioni: () => { pref.animazioni = pref.animazioni === false; salvaPref(); applicaTema(); disegna(); },
   sincronizza: async () => { await sincronizza(); avvisa(SYNC[statoSync][1]); },
   scollega: () => { if (!confirm('Scollegare questo dispositivo? I dati restano qui e su GitHub, ma smettono di sincronizzarsi.')) return; git = { ...git, token: '' }; salvaGit(); disegna(); },
-  'token-timbro': () => collega({ utente: $('#gUtente').value.trim(), repo: $('#gRepo').value.trim(), token: (leggiJson('timbro.github') || {}).token }),
   'scarica-copia': () => scarica(new Blob([M.serializza(stato)], { type: 'application/json' }), `Copia di Dashboard ${dataPerFile(M.oggi())}.json`),
   'aggiorna-app': async () => {
     avvisa('Cerco una versione nuova…');
