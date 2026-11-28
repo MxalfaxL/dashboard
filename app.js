@@ -1,10 +1,10 @@
-/* Parcella — interfaccia e orchestrazione.
+/* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-2';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-2';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-2';
+import * as M from './motore.js?v=2026.11.28-3';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-3';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-3';
 
-const VERSIONE_APP = '2026.11.28-2';
+const VERSIONE_APP = '2026.11.28-3';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -28,8 +28,8 @@ const ICONE = {
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONE[n]}</svg>`;
 const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--primario)"/>
-  <rect x="8.5" y="8" width="4.5" height="16" rx="2" fill="var(--su-primario)"/><rect x="15" y="8" width="9" height="4.5" rx="2" fill="var(--blu)"/>
-  <rect x="15" y="14.5" width="9" height="4.5" rx="2" fill="var(--arancio)"/></svg>`;
+  <rect x="7.5" y="16" width="4.5" height="8" rx="2" fill="var(--su-primario)"/><rect x="13.75" y="12" width="4.5" height="12" rx="2" fill="var(--blu)"/>
+  <rect x="20" y="8" width="4.5" height="16" rx="2" fill="var(--arancio)"/></svg>`;
 
 /* ---------- memoria del dispositivo ---------- */
 const memoria = {};
@@ -38,10 +38,17 @@ const archivio = {
   scrivi(k, v) { try { localStorage.setItem(k, v); } catch { memoria[k] = v; } },
 };
 const leggiJson = k => { try { return JSON.parse(archivio.leggi(k)); } catch { return null; } };
-const K = { stato: 'parcella.stato', git: 'parcella.github', mod: 'parcella.modificati', pref: 'parcella.preferenze' };
+/* Fino al 28 novembre 2026 l'app si chiamava Parcella: quello che un dispositivo aveva salvato allora passa qui. */
+for (const k of ['stato', 'github', 'modificati', 'preferenze']) {
+  const vecchio = archivio.leggi('parcella.' + k);
+  if (vecchio == null) continue;
+  if (archivio.leggi('dashboard.' + k) == null) archivio.scrivi('dashboard.' + k, vecchio.replace('"parcella-dati"', '"dashboard-dati"'));
+  try { localStorage.removeItem('parcella.' + k); } catch { /* memoria non disponibile */ }
+}
+const K = { stato: 'dashboard.stato', git: 'dashboard.github', mod: 'dashboard.modificati', pref: 'dashboard.preferenze' };
 
 let stato = M.normalizza(leggiJson(K.stato));
-let git = { utente: 'MxalfaxL', repo: 'parcella-dati', token: '', ...(leggiJson(K.git) || {}) };
+let git = { utente: 'MxalfaxL', repo: 'dashboard-dati', token: '', ...(leggiJson(K.git) || {}) };
 let pref = { tema: 'auto', animazioni: true, committente: null, conImporti: true, ...(leggiJson(K.pref) || {}) };
 const modificati = new Set(leggiJson(K.mod) || []);
 const salvaStato = () => archivio.scrivi(K.stato, JSON.stringify(stato));
@@ -65,7 +72,7 @@ const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['p
   ['economia', 'Economia', 'euro'], ['impostazioni', 'Impostazioni', 'regola']];
 let vista = 'home';
 const ui = {
-  f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '' },
+  f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false },
   grafico: 'ore', tabella: false, tabProgetti: null, soloAttivi: true, anno: M.oggi().slice(0, 4),
 };
 let bozza = null;          // la voce aperta nel foglio
@@ -88,14 +95,14 @@ async function copia(testo, cosa) {
 
 /* ---------- guscio: barra, cima, tab ---------- */
 function disegnaGuscio() {
-  $('#barra').innerHTML = `<div class="logo">${LOGO}<span>Parcella</span></div>
+  $('#barra').innerHTML = `<div class="logo">${LOGO}<span>Dashboard</span></div>
     <button class="btn primario" data-az="nuova">${ic('piu')}<span>Registra ore</span><kbd>N</kbd></button>
-    ${VISTE.map(([id, nome, icona], i) => `<button class="nav-voce" data-vai="${id}">${ic(icona)}<span>${nome}</span><kbd>${i + 1}</kbd></button>`).join('')}
+    ${VISTE.map(([id, nome, icona], i) => `<button class="nav-voce" data-vai="${id}">${ic(icona)}<span>${nome}</span>${id === 'attivita' ? '<i class="bollo" data-bollo hidden></i>' : ''}<kbd>${i + 1}</kbd></button>`).join('')}
     <div class="spazio"></div><button class="sync" data-vai="impostazioni" data-sync><i></i><span></span></button>`;
-  $('#cima').innerHTML = `<div class="logo">${LOGO}<span>Parcella</span></div><div class="spazio"></div>
+  $('#cima').innerHTML = `<div class="logo">${LOGO}<span>Dashboard</span></div><div class="spazio"></div>
     <button class="sync" data-vai="impostazioni" data-sync aria-label="Sincronizzazione"><i></i><span></span></button>
     <button class="btn tondo" data-vai="impostazioni" aria-label="Impostazioni">${ic('regola')}</button>`;
-  const t = VISTE.slice(0, 4).map(([id, nome, icona]) => `<button data-vai="${id}">${ic(icona)}${nome}</button>`);
+  const t = VISTE.slice(0, 4).map(([id, nome, icona]) => `<button data-vai="${id}">${ic(icona)}${nome}${id === 'attivita' ? '<i class="bollo" data-bollo hidden></i>' : ''}</button>`);
   t.splice(2, 0, `<button class="piu" data-az="nuova" aria-label="Registra ore">${ic('piu')}</button>`);
   $('#tab').innerHTML = t.join('');
 }
@@ -105,6 +112,8 @@ function disegna() {
   $$('[data-vai]').forEach(b => b.classList.toggle('attiva', b.dataset.vai === vista));
   $('#contenuto').innerHTML = ({ home, attivita, progetti, economia, impostazioni })[vista]();
   if (vista === 'home') { disegnaGrafico(); animaCifra(); }
+  const mancanti = M.senzaOre(stato).length;
+  $$('[data-bollo]').forEach(b => { b.hidden = !mancanti; b.textContent = mancanti; b.title = `${mancanti} attività senza ore`; });
   disegnaSync();
 }
 function vai(v, conTransizione = true) {
@@ -118,7 +127,7 @@ function vai(v, conTransizione = true) {
 /* ---------- home ---------- */
 function benvenuto() {
   return `<div class="scheda vuoto" style="padding:56px 24px;max-width:560px;margin:8vh auto">
-    <div style="width:56px;margin:0 auto 18px">${LOGO}</div><b style="font-size:22px">Benvenuto in Parcella</b>
+    <div style="width:56px;margin:0 auto 18px">${LOGO}</div><b style="font-size:22px">Benvenuto in Dashboard</b>
     <p>Collega il repository dei dati per ritrovare ore, progetti e conti su tutti i tuoi dispositivi.</p>
     <div class="azioni" style="justify-content:center;margin-top:22px">
       <button class="btn primario grande" data-vai="impostazioni">Collega GitHub</button>
@@ -170,6 +179,7 @@ function home() {
   return `<div class="testa"><div><p class="sopra">${M.dataLunga(oggi, true)}</p><h1>${M.nomeMese(mese, false)}</h1></div>
       <div class="azioni nascondi-tel"><button class="btn primario grande" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
   <div class="pila entra">
+    ${promemoria()}
     <section class="scheda eroe">
       <div><div class="tenue" style="font-weight:560">Ore di ${M.nomeMese(mese, false)}</div>
         <div class="cifra"><span id="cifra" data-v="${tot.ore}">${h(tot.ore)}</span><small>h</small></div>
@@ -204,12 +214,15 @@ function home() {
   </div>`;
 }
 
+const etichetteVoce = v => (v.formazione ? '<span class="etichetta-f">Formazione</span>' : '') + (v.ticket ? `<span class="etichetta-f">Ticket ${esc(v.ticket)}</span>` : '');
+const destraVoce = (v, val) => M.oreMancanti(v) ? '<span class="stato attesa">Ore da inserire</span>'
+  : `<b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}`;
 function rigaVoce(v) {
   const p = prog(v.progetto), val = M.valoreVoce(stato, v);
   return `<button class="voce" data-az="apri-voce" data-id="${v.id}">${pallino(p?.committente)}
     <span><span class="titolo">${esc(M.etichettaProgetto(p))} <span class="muto" style="font-weight:450">· ${M.dataVicina(v.data)}</span></span>
-    <span class="testo">${v.formazione ? '<span class="etichetta-f">Formazione</span>' : ''}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
-    <span class="destra"><b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}</span></button>`;
+    <span class="testo">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
+    <span class="destra">${destraVoce(v, val)}</span></button>`;
 }
 const STATI_FISSO = { saldato: ['bene', 'Saldato'], parziale: ['attesa', 'Pagato in parte'], aperto: ['serio', 'Da incassare'] };
 function schedaFisso(x) {
@@ -227,6 +240,16 @@ function schedaMonte(x) {
       <div class="avanza" style="margin:9px 0 6px"><i style="width:${Math.min(100, x.monteUsato / p.monteOre * 100).toFixed(1)}%"></i></div>
       <span class="piccolo muto num">Usate ${h(x.monteUsato)} h</span></span>
     <span class="destra"><span class="stato ${finito ? 'serio' : x.monteResiduo <= p.monteOre * .2 ? 'attesa' : 'bene'}">${finito ? 'Esaurito' : 'Restano ' + h(x.monteResiduo) + ' h'}</span></span></button>`;
+}
+
+/* Le attività segnate senza ore: restano in cima finché non le completi. */
+function promemoria() {
+  const mancanti = M.senzaOre(stato);
+  if (!mancanti.length) return '';
+  return `<section class="scheda promemoria"><header><h2>${mancanti.length === 1 ? 'Un\'attività senza ore' : mancanti.length + ' attività senza ore'}</h2>
+      ${mancanti.length > 3 ? '<button class="btn piccolo" data-az="vedi-senza-ore">Vedi tutte</button>' : ''}</header>
+    <p class="piccolo tenue" style="margin:-10px 0 6px">Le hai registrate senza sapere quanto sarebbero durate. Tocca per aggiungere le ore.</p>
+    <div class="lista">${mancanti.slice(0, 3).map(rigaVoce).join('')}</div></section>`;
 }
 
 function animaCifra() {
@@ -318,31 +341,33 @@ function intervalloFiltro() {
   if (f.periodo === 'date') return { dal: f.dal || undefined, al: f.al || undefined };
   return {};
 }
-const elencoFiltrato = () => M.voci(stato, { ...intervalloFiltro(), committente: ui.f.committente, progetto: ui.f.progetto, testo: ui.f.testo });
+const elencoFiltrato = () => M.voci(stato, { ...(ui.f.senzaOre ? { senzaOre: true } : intervalloFiltro()), committente: ui.f.committente, progetto: ui.f.progetto, testo: ui.f.testo });
 const dataPerFile = k => `${Number(k.slice(8))} ${M.MESI[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
 function titoloFiltro() {
   const f = ui.f, chi = f.progetto ? M.etichettaProgetto(prog(f.progetto)) : f.committente ? comm(f.committente)?.nome : '';
-  const quando = f.periodo === 'mese' ? M.nomeMese(f.mese) : f.periodo === 'anno' ? f.anno
+  const quando = f.senzaOre ? 'da completare' : f.periodo === 'mese' ? M.nomeMese(f.mese) : f.periodo === 'anno' ? f.anno
     : f.periodo === 'date' && (f.dal || f.al) ? [f.dal && 'dal ' + dataPerFile(f.dal), f.al && 'al ' + dataPerFile(f.al)].filter(Boolean).join(' ') : '';
   return ['Ore', chi, quando].filter(Boolean).join(' ');
 }
 
 function attivita() {
-  const f = ui.f, cc = M.committenti(stato);
+  const f = ui.f, cc = M.committenti(stato), mancanti = M.senzaOre(stato).length;
+  if (!mancanti) f.senzaOre = false;
   const seg = (gruppo, valore, nome, extra = '') => `<button data-az="filtro" data-campo="${gruppo}" data-v="${valore}" class="${f[gruppo] === valore ? 'su' : ''}">${extra}${nome}</button>`;
   const opzioni = M.progettiDi(stato, f.committente || null).filter(p => p.ultima || p.attivo)
     .sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
   return `<div class="testa"><div><p class="sopra">Tutto quello che hai registrato</p><h1>Attività</h1></div>
       <div class="azioni nascondi-tel"><button class="btn primario grande" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
   <div class="filtri">
-    <div class="segmenti">${seg('periodo', 'mese', 'Mese')}${seg('periodo', 'anno', 'Anno')}${seg('periodo', 'tutto', 'Tutto')}${seg('periodo', 'date', 'Date')}</div>
+    <div class="segmenti" ${f.senzaOre ? 'style="opacity:.45" title="Con «Senza ore» il periodo non conta"' : ''}>${seg('periodo', 'mese', 'Mese')}${seg('periodo', 'anno', 'Anno')}${seg('periodo', 'tutto', 'Tutto')}${seg('periodo', 'date', 'Date')}</div>
     ${f.periodo === 'mese' || f.periodo === 'anno' ? `<div class="passo"><button data-az="periodo-passo" data-n="-1" aria-label="Precedente">${ic('sx')}</button>
       <span>${f.periodo === 'mese' ? M.nomeMese(f.mese) : f.anno}</span><button data-az="periodo-passo" data-n="1" aria-label="Successivo">${ic('dx')}</button></div>` : ''}
     ${f.periodo === 'date' ? `<input type="date" class="ingresso" data-filtro="dal" value="${f.dal}" aria-label="Dal"><input type="date" class="ingresso" data-filtro="al" value="${f.al}" aria-label="Al">` : ''}
     <div class="segmenti">${seg('committente', '', 'Tutti')}${cc.map(c => seg('committente', c.id, esc(c.nome), pallino(c.id))).join('')}</div>
     <select class="ingresso" data-filtro="progetto" aria-label="Progetto"><option value="">Tutti i progetti</option>
       ${opzioni.map(p => `<option value="${p.id}" ${f.progetto === p.id ? 'selected' : ''}>${esc(M.etichettaProgetto(p))}</option>`).join('')}</select>
-    <input type="search" class="ingresso cerca" data-filtro="testo" value="${esc(f.testo)}" placeholder="Cerca in attività e note…" aria-label="Cerca">
+    ${mancanti ? `<button class="chip ${f.senzaOre ? 'su' : ''}" data-az="filtro-senza-ore" style="--c:var(--attenzione)">Senza ore <b class="num">${mancanti}</b></button>` : ''}
+    <input type="search" class="ingresso cerca" data-filtro="testo" value="${esc(f.testo)}" placeholder="Cerca in attività, ticket e note…" aria-label="Cerca">
   </div>
   <div id="risultati">${risultati()}</div>`;
 }
@@ -373,14 +398,15 @@ function rigaVoceGiorno(v) {
   const p = prog(v.progetto), val = M.valoreVoce(stato, v);
   return `<button class="voce" data-az="apri-voce" data-id="${v.id}">${pallino(p?.committente)}
     <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span>
-    <span class="testo">${v.formazione ? '<span class="etichetta-f">Formazione</span>' : ''}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
-    <span class="destra"><b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}</span></button>`;
+    <span class="testo">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
+    <span class="destra">${destraVoce(v, val)}</span></button>`;
 }
 
 function esporta(come) {
   const elenco = elencoFiltrato(), titolo = titoloFiltro();
   const conMinuti = elenco.length > 0 && elenco.every(v => comm(prog(v.progetto)?.committente)?.conMinuti);
-  const tab = M.tabellaAttivita(stato, elenco, { conImporti: pref.conImporti, conMinuti });
+  const conTicket = elenco.some(v => v.ticket || comm(prog(v.progetto)?.committente)?.conTicket);
+  const tab = M.tabellaAttivita(stato, elenco, { conImporti: pref.conImporti, conMinuti, conTicket });
   if (come === 'tabella') return copia(M.tabellaInTesto(tab), 'Tabella copiata');
   if (come === 'riepilogo') return copia(M.riepilogoInTesto(stato, elenco, titolo, { conImporti: pref.conImporti }), 'Riepilogo copiato');
   const tot = M.totali(stato, elenco);
@@ -500,7 +526,7 @@ function impostazioni() {
       <p class="tenue" style="margin-bottom:14px">Una copia completa in un file, da tenere da parte o da ricaricare su un altro dispositivo.</p>
       <div class="azioni"><button class="btn" data-az="scarica-copia">${ic('giu')}Scarica una copia</button>
         <label class="btn" style="cursor:pointer">Carica una copia<input type="file" id="caricaCopia" accept="application/json,.json" hidden></label></div></section>
-    <p class="piccolo muto" style="padding:0 6px">Parcella ${VERSIONE_APP} · ${M.lista(stato.voci).length} attività, ${M.lista(stato.progetti).length} progetti ·
+    <p class="piccolo muto" style="padding:0 6px">Dashboard ${VERSIONE_APP} · ${M.lista(stato.voci).length} attività, ${M.lista(stato.progetti).length} progetti ·
       <button data-az="aggiorna-app" style="text-decoration:underline">Cerca una versione nuova</button></p>
   </div>`;
 }
@@ -534,7 +560,7 @@ function apriVoce(dati = {}) {
     formazione: !!esistente?.formazione, nuovoProgetto: false,
   };
   apriFoglio(`<form class="foglio" id="fVoce" novalidate>
-    <header><h2>${bozza.id ? 'Modifica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Parcella ↗</a>'
+    <header><h2>${bozza.id ? 'Modifica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Dashboard ↗</a>'
       : `<button type="button" class="btn tondo" data-az="chiudi" aria-label="Chiudi">${ic('x')}</button>`}</header>
     <div class="corpo-f">
       <div><div class="etichetta" id="vQuando" style="margin-bottom:6px"></div>
@@ -550,7 +576,8 @@ function apriVoce(dati = {}) {
           <button type="button" class="btn tondo" data-az="v-ore" data-n="0.5" aria-label="Mezz'ora in più">+</button></div>
         <div class="sotto-ore" style="margin-top:10px"><div class="chips">${[0.5, 1, 2, 4, 8].map(n => `<button type="button" class="chip" data-az="v-ore-fisse" data-n="${n}">${h(n)}</button>`).join('')}</div>
           <span class="anteprima num" id="vAnteprima"></span></div></div>
-      <div class="pila" style="gap:8px"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(esistente?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
+      <div class="pila" style="gap:8px"><div class="riga" style="align-items:flex-end"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(esistente?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
+          <label class="campo" id="vTicketCampo" style="flex:0 0 112px" hidden><span>Ticket</span><input id="vTicket" value="${esc(esistente?.ticket || '')}" placeholder="N." autocomplete="off" enterkeyhint="done"></label></div>
         <div class="suggeriti" id="vSuggeriti"></div></div>
       <label class="campo"><span>Note</span><textarea id="vNote" rows="2" placeholder="Facoltative">${esc(esistente?.note || '')}</textarea></label>
       <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
@@ -579,11 +606,14 @@ function aggiornaFoglioVoce() {
     (bozza.nuovoProgetto ? `<input class="ingresso" id="vNuovoProgetto" placeholder="Nome del nuovo progetto, poi Invio" style="flex:1 1 220px;padding:8px 13px;border-radius:999px" enterkeyhint="done">`
       : `<button type="button" class="chip tratto" data-az="v-nuovo-progetto">${ic('piu')}Nuovo</button>`);
   if (bozza.nuovoProgetto) $('#vNuovoProgetto').focus();
+  $('#vTicketCampo').hidden = !comm(bozza.committente)?.conTicket && !$('#vTicket').value;
   aggiornaAnteprima(); aggiornaSuggeriti();
   if (SOLO) {
     const delGiorno = M.voci(stato, { dal: bozza.data, al: bozza.data });
     $('#vDelGiorno').innerHTML = delGiorno.length ? `<div class="etichetta" style="margin:6px 0 4px">Già registrate ${bozza.data === M.oggi() ? 'oggi' : 'il ' + M.dataBreve(bozza.data)} · ${h(M.totali(stato, delGiorno).ore)} h</div>
       <div class="lista">${delGiorno.map(rigaVoce).join('')}</div>` : '';
+    const mancanti = M.senzaOre(stato).filter(v => v.data !== bozza.data);
+    if (mancanti.length) $('#vDelGiorno').innerHTML += `<div class="etichetta" style="margin:14px 0 4px">Senza ore, da completare · ${mancanti.length}</div><div class="lista">${mancanti.slice(0, 6).map(rigaVoce).join('')}</div>`;
   }
 }
 function aggiornaAnteprima() {
@@ -595,7 +625,7 @@ function aggiornaAnteprima() {
   if (ore) pezzi.push(ore < 1 || ore % 1 ? `${M.oreInMinuti(ore)} minuti` : `${h(ore)} ${ore === 1 ? 'ora' : 'ore'}`);
   if (importo != null) pezzi.push(`a corpo ${eur(importo)}`);
   else if (ore && p) pezzi.push(p.tipo === 'fisso' ? 'prezzo fisso' : `${eur(M.arrotonda(ore * M.tariffaDi(stato, p, bozza.formazione)))} a ${eur(M.tariffaDi(stato, p, bozza.formazione))}/h`);
-  el.textContent = pezzi.join(' · ');
+  el.textContent = pezzi.join(' · ') || (bozza.id ? '' : 'Non sai ancora quanto? Lasciale vuote, te lo ricordo io');
 }
 function aggiornaSuggeriti() {
   const el = $('#vSuggeriti'); if (!el) return;
@@ -611,13 +641,14 @@ function salvaVoce(ancora = false) {
   if (!M.dataValida(data)) return avvisa('Controlla la data');
   if (!prog(bozza.progetto)) { $('#vProgetti').animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 240 }); return avvisa('Scegli il progetto'); }
   if (testoOre && ore == null) { $('#vOre').focus(); return avvisa('Ore non valide: scrivi ad esempio 0,5'); }
-  if (!ore && importo == null) { $('#vOre').focus(); return avvisa('Scrivi le ore, ad esempio 0,5'); }
+  const descr = $('#vDescr').value.trim();
+  if (!ore && importo == null && !descr) { $('#vDescr').focus(); return avvisa('Senza ore serve almeno l\'attività: le ore le aggiungi dopo'); }
   const v = { id: bozza.id || M.nuovoId('v'), data, progetto: bozza.progetto, ore: ore || 0, formazione: bozza.formazione,
-    importo, descr: $('#vDescr').value.trim(), note: $('#vNote').value.trim() };
+    importo, descr, ticket: $('#vTicket').value.trim(), note: $('#vNote').value.trim() };
   salva('voci', v);
   pref.committente = bozza.committente; salvaPref();
   const p = prog(v.progetto);
-  avvisa(`Salvato · ${p.nome} · ${v.ore ? h(v.ore) + ' h' : eur(importo)}`);
+  avvisa(M.oreMancanti(v) ? `Salvato senza ore · ${p.nome} · te lo ricordo io` : `Salvato · ${p.nome} · ${v.ore ? h(v.ore) + ' h' : eur(importo)}`);
   if (SOLO || ancora) apriVoce({ data, committente: bozza.committente, progetto: ancora ? v.progetto : null });
   else chiudiFoglio();
   if (!SOLO) disegna();
@@ -755,6 +786,7 @@ function apriCommittente(id) {
       <label class="campo"><span>Conta il «da fatturare» a partire da</span><input type="month" id="cContiDal" value="${c.contiDal || ''}"></label>
       <p class="piccolo muto" style="margin-top:-8px">I mesi precedenti risultano chiusi, senza dover registrare le vecchie fatture.</p>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conMinuti}" data-az="commuta" id="cMinuti"></button>Nelle esportazioni aggiungi anche i minuti</label>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conTicket}" data-az="commuta" id="cTicket"></button>Chiedi il numero di ticket per ogni attività</label>
     </div>
     <footer><span class="spazio"></span><button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
   if (!id && matchMedia('(hover: hover)').matches) $('#cNome').focus();
@@ -764,7 +796,7 @@ function salvaCommittente() {
   if (!nome) { $('#cNome').focus(); return avvisa('Scrivi il nome'); }
   const c = { ...(id ? comm(id) : M.nuovoCommittente(stato, nome)), nome, colore: f.dataset.colore, tariffa: M.leggiEuro($('#cTariffa').value) || 0,
     tariffaFormazione: M.leggiEuro($('#cTariffaF').value), iva: M.leggiEuro($('#cIva').value) || 0, bollo: M.leggiEuro($('#cBollo').value) || 0,
-    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true' };
+    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true', conTicket: $('#cTicket').getAttribute('aria-checked') === 'true' };
   salva('committenti', c); chiudiFoglio(); disegna(); avvisa(id ? 'Committente aggiornato' : 'Committente creato');
 }
 
@@ -803,7 +835,7 @@ async function sincronizza() {
     inviati.forEach(k => modificati.delete(k)); salvaMod();
     impostaSync('ok');
   } catch (e) {
-    console.warn('Parcella, sincronizzazione:', e);
+    console.warn('Dashboard, sincronizzazione:', e);
     impostaSync(!(e instanceof ErroreGit) ? 'offline' : e.stato === 401 ? 'token' : (e.stato === 403 || e.stato === 404) ? 'permessi' : 'errore');
   } finally {
     inCorso = false;
@@ -846,7 +878,9 @@ const AZIONI = {
   tabella: () => { ui.tabella = !ui.tabella; disegna(); },
   'filtra-progetto': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: prog(b.dataset.id).committente, progetto: b.dataset.id, testo: '' }; vai('attivita'); },
   'filtra-progetto-qui': b => { ui.f.progetto = ui.f.progetto === b.dataset.id ? '' : b.dataset.id; disegna(); },
-  filtro: b => { ui.f[b.dataset.campo] = b.dataset.v; if (b.dataset.campo === 'committente') ui.f.progetto = ''; disegna(); },
+  filtro: b => { ui.f[b.dataset.campo] = b.dataset.v; if (b.dataset.campo === 'committente') ui.f.progetto = ''; if (b.dataset.campo === 'periodo') ui.f.senzaOre = false; disegna(); },
+  'filtro-senza-ore': () => { ui.f.senzaOre = !ui.f.senzaOre; disegna(); },
+  'vedi-senza-ore': () => { ui.f = { ...ui.f, senzaOre: true, committente: '', progetto: '', testo: '' }; vai('attivita'); },
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
   'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },
   importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
@@ -864,7 +898,7 @@ const AZIONI = {
   sincronizza: async () => { await sincronizza(); avvisa(SYNC[statoSync][1]); },
   scollega: () => { if (!confirm('Scollegare questo dispositivo? I dati restano qui e su GitHub, ma smettono di sincronizzarsi.')) return; git = { ...git, token: '' }; salvaGit(); disegna(); },
   'token-timbro': () => collega({ utente: $('#gUtente').value.trim(), repo: $('#gRepo').value.trim(), token: (leggiJson('timbro.github') || {}).token }),
-  'scarica-copia': () => scarica(new Blob([M.serializza(stato)], { type: 'application/json' }), `Copia di Parcella ${dataPerFile(M.oggi())}.json`),
+  'scarica-copia': () => scarica(new Blob([M.serializza(stato)], { type: 'application/json' }), `Copia di Dashboard ${dataPerFile(M.oggi())}.json`),
   'aggiorna-app': async () => {
     avvisa('Cerco una versione nuova…');
     try { const reg = await navigator.serviceWorker?.getRegistration?.(); await reg?.update(); } catch { /* offline */ }
@@ -949,7 +983,7 @@ document.addEventListener('change', e => {
       stato = M.unisci(stato, letto);
       dopoModifica(M.RACCOLTE.flatMap(r => Object.keys(letto[r]).map(k => `${r}/${k}`)));
       disegna(); avvisa('Copia caricata');
-    }).catch(() => avvisa('Il file non è una copia di Parcella'));
+    }).catch(() => avvisa('Il file non è una copia di Dashboard'));
   }
 });
 
@@ -971,7 +1005,7 @@ addEventListener('online', () => pianificaSincro(0));
 /* ---------- avvio ---------- */
 applicaTema();
 if (SOLO) {
-  document.title = 'Registra ore · Parcella';
+  document.title = 'Registra ore · Dashboard';
   if (M.committenti(stato).length) apriVoce();
   else $('#contenuto').innerHTML = benvenuto().replace('data-vai="impostazioni"', 'data-az="apri-app"');
   AZIONI['apri-app'] = () => { location.href = './#impostazioni'; };

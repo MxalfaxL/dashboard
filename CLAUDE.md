@@ -1,4 +1,4 @@
-# Parcella — note per Claude
+# Dashboard — note per Claude
 
 App personale di Marco: registra le ore di lavoro a partita IVA per i suoi committenti, tiene i progetti
 (a ore, a prezzo fisso, pacchetti di ore), e dà il quadro economico (maturato, fatture, IVA e bollo, incassi).
@@ -6,13 +6,13 @@ Tutto in italiano: interfaccia, codice, commenti, messaggi di commit.
 
 ## Dove sta
 
-- Codice: `MxalfaxL/parcella` (pubblico, **senza dati né nomi di clienti**), pubblicato su
-  https://mxalfaxl.github.io/parcella/ da `main`, cartella `/`.
-- Dati: `MxalfaxL/parcella-dati` (privato), file `dati.json`, scritto solo dall'app.
+- Codice: `MxalfaxL/dashboard` (pubblico, **senza dati né nomi di clienti**), pubblicato su
+  https://mxalfaxl.github.io/dashboard/ da `main`, cartella `/`.
+- Dati: `MxalfaxL/dashboard-dati` (privato), file `dati.json`, scritto solo dall'app.
 - Account GitHub: **MxalfaxL** (personale), non MarcoRenais. Per non cambiare l'account attivo di `gh`:
   `GH_TOKEN=$(gh auth token --user MxalfaxL) gh ...`. Autore dei commit:
   `MxalfaxL <102927637+MxalfaxL@users.noreply.github.com>` (già nella config locale del repo).
-- Stessa origine di Timbro (`mxalfaxl.github.io`): le chiavi di `localStorage` cominciano tutte con `parcella.`.
+- Stessa origine di Timbro (`mxalfaxl.github.io`): le chiavi di `localStorage` cominciano tutte con `dashboard.`.
 
 ## Struttura
 
@@ -36,6 +36,6 @@ Tutto in italiano: interfaccia, codice, commenti, messaggi di commit.
 - Tariffe, IVA e bollo stanno nei dati (Impostazioni → Committenti), non nel codice.
 - Colori dei committenti: sei tinte della palette dataviz, validate in chiaro e scuro
   (blu, arancio, acqua, giallo, magenta, viola). Il grafico è SVG fatto a mano in `disegnaGrafico()`.
-- Tema e «Animazioni» sono preferenze del dispositivo (`parcella.preferenze`), non dei dati.
+- Tema e «Animazioni» sono preferenze del dispositivo (`dashboard.preferenze`), non dei dati.
 - I nomi dei file esportati sono in italiano leggibile («Ore … novembre 2026.xlsx»).
 - L'anteprima locale non può servire da `Documents`: si copia la cartella nello scratchpad e si serve da lì.

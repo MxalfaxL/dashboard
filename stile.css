@@ -1,4 +1,4 @@
-/* Parcella — grafica. Il tema (chiaro/scuro) è sull'attributo data-tema di <html>, messo dallo script in testa alla pagina. */
+/* Dashboard — grafica. Il tema (chiaro/scuro) è sull'attributo data-tema di <html>, messo dallo script in testa alla pagina. */
 :root {
   color-scheme: light;
   --piano: #f3f2ee; --carta: #fcfcfb; --incavo: #f1f0ec; --incavo-2: #e9e8e3;
@@ -223,6 +223,10 @@ button.voce:hover, .voce.cliccabile:hover { background: var(--incavo); }
 .voce .destra b { font-weight: 650; font-size: 15.5px; } .voce .destra small { display: block; color: var(--ink-3); font-size: 12.5px; }
 .voce .nota { color: var(--ink-3); font-size: 12.5px; font-style: italic; }
 .etichetta-f { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); background: var(--incavo-2); padding: 1px 6px; border-radius: 5px; margin-right: 6px; }
+.promemoria { box-shadow: var(--ombra), 0 0 0 1.5px color-mix(in srgb, var(--attenzione) 70%, transparent); background: color-mix(in srgb, var(--attenzione) 7%, var(--carta)); }
+.bollo { font: 700 11px/1 system-ui; font-style: normal; padding: 3px 6px; border-radius: 99px; background: var(--attenzione); color: #0b0b0b; min-width: 18px; text-align: center; }
+.nav-voce .bollo { margin-left: auto; } .nav-voce .bollo + kbd { margin-left: 6px; }
+.tab button { position: relative; } .tab .bollo { position: absolute; top: 2px; left: calc(50% + 6px); }
 .vuoto { text-align: center; padding: 36px 16px; color: var(--ink-3); }
 .vuoto b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }
 
@@ -317,6 +321,7 @@ a.btn { text-decoration: none; }
   .logo { justify-content: center; padding: 4px 0 16px; } .logo span { display: none; }
   .nav-voce { flex-direction: column; gap: 4px; font-size: 11px; padding: 10px 2px; text-align: center; }
   .nav-voce kbd, .barra .btn kbd, .barra .btn.primario span, .sync span { display: none; }
+  .nav-voce { position: relative; } .nav-voce .bollo { position: absolute; top: 4px; right: 12px; margin: 0; }
   .barra .btn.primario { justify-content: center; padding: 14px 0; border-radius: 18px; }
   .sync { justify-content: center; padding: 12px 0; }
   .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

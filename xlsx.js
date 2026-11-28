@@ -1,4 +1,4 @@
-/* Parcella — scrive un vero file .xlsx senza librerie: qualche XML dentro uno zip non compresso.
+/* Dashboard — scrive un vero file .xlsx senza librerie: qualche XML dentro uno zip non compresso.
    fogli: [{nome, intestazioni, tipi, righe, larghezze}] — tipi: 'data' | 'testo' | 'ore' | 'intero' | 'euro'.
    Sotto ogni foglio va una riga di totale per le colonne numeriche. */
 

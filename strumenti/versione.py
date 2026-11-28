@@ -1,4 +1,4 @@
-"""Alza la versione di Parcella in tutti i punti che devono cambiare insieme.
+"""Alza la versione di Dashboard in tutti i punti che devono cambiare insieme.
 
 Uso:  python3 strumenti/versione.py 2026.11.29        (dalla cartella del progetto)
 

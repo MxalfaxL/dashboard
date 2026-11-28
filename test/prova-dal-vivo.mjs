@@ -6,7 +6,7 @@ import { creaSincro, allinea, ErroreGit } from '../sincro.js';
 
 const token = process.env.GH_TOKEN;
 if (!token) { console.error('Serve GH_TOKEN'); process.exit(1); }
-const cfg = { utente: 'MxalfaxL', repo: 'parcella-dati', token, percorso: 'prova-sincro.json' };
+const cfg = { utente: 'MxalfaxL', repo: 'dashboard-dati', token, percorso: 'prova-sincro.json' };
 const s = creaSincro(cfg);
 
 const info = await s.verifica();

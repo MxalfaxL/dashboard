@@ -1,4 +1,4 @@
-"""Disegna le icone di Parcella: una P fatta di tre barre (bianca, blu, arancio) su fondo nero.
+"""Disegna le icone di Dashboard: tre colonne che salgono (bianca, blu, arancio) su fondo nero.
 
 Uso:  python3 strumenti/disegna_icone.py        (dalla cartella del progetto)
 Se cambiano, alza il ?v= delle icone in index.html e manifest.webmanifest.
@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 FONDO, BIANCO, BLU, ARANCIO = "#0b0b0b", "#fcfcfb", "#2a78d6", "#eb6834"
-BARRE = [((8.5, 8, 13, 24), BIANCO), ((15, 8, 24, 12.5), BLU), ((15, 14.5, 24, 19), ARANCIO)]   # su una griglia di 32
+BARRE = [((7.5, 16, 12, 24), BIANCO), ((13.75, 12, 18.25, 24), BLU), ((20, 8, 24.5, 24), ARANCIO)]   # su una griglia di 32
 
 
 def icona(lato, raggio_fondo=0.0, trasparente=False):

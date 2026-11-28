@@ -1,8 +1,8 @@
-/* Parcella — lettura e scrittura del file dati sul repository privato GitHub
+/* Dashboard — lettura e scrittura del file dati sul repository privato GitHub
    (API Contents). Il token resta sul dispositivo: passa solo nell'intestazione
    delle chiamate verso api.github.com. */
 
-import { serializza, unisci, normalizza, canonico } from './motore.js?v=2026.11.28-2';
+import { serializza, unisci, normalizza, canonico } from './motore.js?v=2026.11.28-3';
 
 export class ErroreGit extends Error {
   constructor(stato, messaggio) { super(messaggio); this.name = 'ErroreGit'; this.stato = stato; }

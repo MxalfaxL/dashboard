@@ -1,4 +1,4 @@
-# Parcella
+# Dashboard
 
 Ore, progetti e conti del lavoro a partita IVA. Una pagina sola, senza server: l'app gira nel browser
 (computer, iPad, iPhone) e salva i dati in un repository privato di GitHub.
@@ -11,7 +11,7 @@ Ore, progetti e conti del lavoro a partita IVA. Una pagina sola, senza server: l
 
 ## Come si usa
 
-1. Apri https://mxalfaxl.github.io/parcella/
+1. Apri https://mxalfaxl.github.io/dashboard/
 2. Impostazioni → Sincronizzazione: incolla un token GitHub «fine-grained» che veda solo il repository
    privato dei dati, con permesso «Contents: Read and write». Il token resta sul dispositivo.
 3. Su iPhone e iPad: Condividi → «Aggiungi alla schermata Home».

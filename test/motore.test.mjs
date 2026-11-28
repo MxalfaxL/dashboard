@@ -126,3 +126,25 @@ test('esportazione in testo con totale', () => {
   assert.equal(testo.at(-1), 'Totale\t\t\t2,5\t150\t570\t');
   assert.match(M.riepilogoInTesto(s, M.voci(s, { committente: 'alfa' }), 'Ore Studio Alfa'), /Totale: 12 h · 150 €/);
 });
+
+test('attività senza ore: restano da completare finché non arrivano ore o importo', () => {
+  let s = statoProva();
+  assert.deepEqual(M.senzaOre(s), []);                     // v6 è a corpo: non manca niente
+  s = M.metti(s, 'voci', { id: 'v7', data: '2026-11-12', progetto: 'avg', ore: 0, importo: null, descr: 'Call da quantificare', ticket: '1400', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'v8', data: '2026-11-11', progetto: 'a81', ore: 0, importo: null, descr: 'Analisi', note: '' }, 2);
+  assert.deepEqual(M.senzaOre(s).map(v => v.id), ['v8', 'v7']);
+  assert.deepEqual(M.voci(s, { senzaOre: true }).map(v => v.id), ['v7', 'v8']);
+  assert.equal(M.valoreVoce(s, s.voci.v7), 0);
+  s = M.metti(s, 'voci', { ...s.voci.v7, ore: 1.5 }, 3);
+  assert.deepEqual(M.senzaOre(s).map(v => v.id), ['v8']);
+});
+
+test('ticket: si cerca e si esporta in una colonna sua', () => {
+  let s = statoProva();
+  s = M.metti(s, 'voci', { ...s.voci.v3, ticket: '1361' }, 5);
+  assert.deepEqual(M.voci(s, { testo: '1361' }).map(v => v.id), ['v3']);
+  const t = M.tabellaAttivita(s, M.voci(s, { progetto: 'avg' }), { conTicket: true, conImporti: false });
+  assert.deepEqual(t.intestazioni, ['Data', 'Cliente', 'Attività', 'Ticket', 'Ore', 'Note']);
+  assert.equal(M.tabellaInTesto(t).split('\n')[1], '04/11/2026\tBianchi Spa\tTicket 12\t1361\t0,5\t');
+  assert.match(M.riepilogoInTesto(s, M.voci(s, { progetto: 'avg' }), 'Ore'), /\(ticket 1361\)/);
+});

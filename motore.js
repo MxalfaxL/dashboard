@@ -1,12 +1,13 @@
-/* Parcella — logica pura, senza DOM.
+/* Dashboard — logica pura, senza DOM.
    Date come stringhe AAAA-MM-GG in ora locale, mesi come AAAA-MM.
 
    Stato:
-     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, ordine, t} }
+     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket, ordine, t} }
      progetti    { id: {id, committente, nome, dettaglio, tipo: 'ore'|'fisso', tariffa, tariffaFormazione,
                         importo, monteOre, monteDal, attivo, finito, tranche: [{id, importo, data, pagata, nota}],
                         note, t} }
-     voci        { id: {id, data, progetto, ore, formazione, importo, descr, note, t} }
+     voci        { id: {id, data, progetto, ore, formazione, importo, descr, ticket, note, t} }
+                 (ore 0 senza importo = attività registrata ma con le ore ancora da inserire)
      fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, mese, progetto,
                         pagata, dataPagamento, note, t} }
    Un elemento cancellato resta come lapide {vuoto: true, t}, così la cancellazione arriva
@@ -152,7 +153,7 @@ export function nuovoCommittente(stato, nome, extra = {}) {
   const usati = new Set(committenti(stato).map(c => c.colore));
   return {
     id: nuovoId('c'), nome: nome.trim(), colore: COLORI.find(c => !usati.has(c)) || COLORI[0],
-    tariffa: 25, tariffaFormazione: null, iva: 0, bollo: 0, contiDal: null,
+    tariffa: 25, tariffaFormazione: null, iva: 0, bollo: 0, contiDal: null, conMinuti: false, conTicket: false,
     ordine: committenti(stato).length, ...extra,
   };
 }
@@ -182,7 +183,12 @@ export function valoreVoce(stato, v) {
 }
 
 /* ---------- voci ---------- */
-/* Le voci dalla più recente; filtro: {committente, progetto, dal, al, testo}. */
+/* Un'attività segnata senza sapere ancora quanto è durata: niente ore e niente importo a corpo. */
+export const oreMancanti = v => !(v.ore > 0) && v.importo == null;
+/* Quelle da completare, dalla più vecchia: sono il promemoria. */
+export const senzaOre = stato => lista(stato.voci).filter(oreMancanti).sort((a, b) => a.data.localeCompare(b.data) || (a.t || 0) - (b.t || 0));
+
+/* Le voci dalla più recente; filtro: {committente, progetto, dal, al, testo, senzaOre}. */
 export function voci(stato, f = {}) {
   const cerca = (f.testo || '').trim().toLowerCase();
   return lista(stato.voci).filter(v => {
@@ -191,7 +197,8 @@ export function voci(stato, f = {}) {
     if (f.progetto && v.progetto !== f.progetto) return false;
     if (f.dal && v.data < f.dal) return false;
     if (f.al && v.data > f.al) return false;
-    if (cerca && !`${v.descr || ''} ${v.note || ''} ${p?.nome || ''} ${p?.dettaglio || ''}`.toLowerCase().includes(cerca)) return false;
+    if (f.senzaOre && !oreMancanti(v)) return false;
+    if (cerca && !`${v.descr || ''} ${v.note || ''} ${v.ticket || ''} ${p?.nome || ''} ${p?.dettaglio || ''}`.toLowerCase().includes(cerca)) return false;
     return true;
   }).sort((a, b) => b.data.localeCompare(a.data) || (b.t || 0) - (a.t || 0));
 }
@@ -359,8 +366,8 @@ export function prezziFissi(stato, committente) {
 /* ---------- esportazione ---------- */
 /* La tabella delle attività come la vuole chi la riceve: una riga per voce, dalla più vecchia.
    Restituisce {intestazioni, righe, tipi} — tipi: 'data' | 'testo' | 'ore' | 'intero' | 'euro'. */
-export function tabellaAttivita(stato, elenco, { conImporti = true, conMinuti = false } = {}) {
-  const colonne = [['Data', 'data'], ['Cliente', 'testo'], ['Attività', 'testo'], ['Ore', 'ore']];
+export function tabellaAttivita(stato, elenco, { conImporti = true, conMinuti = false, conTicket = false } = {}) {
+  const colonne = [['Data', 'data'], ['Cliente', 'testo'], ['Attività', 'testo'], ...(conTicket ? [['Ticket', 'testo']] : []), ['Ore', 'ore']];
   if (conMinuti) colonne.push(['Minuti', 'intero']);
   if (conImporti) colonne.push(['Importo €', 'euro']);
   colonne.push(['Note', 'testo']);
@@ -370,7 +377,9 @@ export function tabellaAttivita(stato, elenco, { conImporti = true, conMinuti = 
     const p = stato.progetti[v.progetto];
     const r = [v.data];
     if (piuCommittenti) r.push(stato.committenti[p?.committente]?.nome || '');
-    r.push(etichettaProgetto(p), (v.formazione ? 'Formazione · ' : '') + (v.descr || ''), v.ore || 0);
+    r.push(etichettaProgetto(p), (v.formazione ? 'Formazione · ' : '') + (v.descr || ''));
+    if (conTicket) r.push(v.ticket || '');
+    r.push(v.ore || 0);
     if (conMinuti) r.push(oreInMinuti(v.ore));
     if (conImporti) r.push(valoreVoce(stato, v));
     r.push(v.note || '');
@@ -401,7 +410,7 @@ export function riepilogoInTesto(stato, elenco, titolo, { conImporti = true } = 
     righe.push(`${etichettaProgetto(stato.progetti[id])}: ${scriviOre(t.ore)} h` + (conImporti && t.valore ? ` · ${scriviEuro(t.valore)}` : ''));
     const sue = elenco.filter(v => v.progetto === id).sort((a, b) => a.data.localeCompare(b.data));
     for (const v of sue) {
-      righe.push(`  ${dataBreve(v.data).slice(0, 5)}  ${scriviOre(v.ore)} h  ${(v.formazione ? 'Formazione · ' : '') + (v.descr || '')}`.trimEnd());
+      righe.push(`  ${dataBreve(v.data).slice(0, 5)}  ${scriviOre(v.ore)} h  ${(v.formazione ? 'Formazione · ' : '') + (v.descr || '')}${v.ticket ? ` (ticket ${v.ticket})` : ''}`.trimEnd());
     }
     righe.push('');
   }

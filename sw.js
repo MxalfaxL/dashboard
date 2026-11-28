@@ -1,11 +1,11 @@
-/* Parcella — cache dell'app, così si apre all'istante e anche senza rete
+/* Dashboard — cache dell'app, così si apre all'istante e anche senza rete
    (in giro il segnale va e viene). Le chiamate a GitHub non passano
    di qui: quelle vanno sempre in rete.
 
    Quando cambia qualcosa nell'app, alza VERSIONE: il vecchio guscio viene
    buttato e il nuovo scaricato alla prima apertura con rete. */
-const VERSIONE = '2026.11.28-2';
-const CACHE = 'parcella-' + VERSIONE;
+const VERSIONE = '2026.11.28-3';
+const CACHE = 'dashboard-' + VERSIONE;
 const GUSCIO = ['./', './index.html', './stile.css', './app.js', './motore.js', './sincro.js', './xlsx.js', './manifest.webmanifest',
                 './icona-180.png', './icona-192.png', './icona-512.png'];
 
@@ -19,7 +19,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(chiavi => Promise.all(chiavi.filter(k => k.startsWith('parcella-') && k !== CACHE).map(k => caches.delete(k))))
+    .then(chiavi => Promise.all(chiavi.filter(k => (k.startsWith('dashboard-') && k !== CACHE) || k.startsWith('parcella-')).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -36,6 +36,6 @@ self.addEventListener('fetch', e => {
       : await c.match(e.request, { ignoreSearch: true });
     if (salvata) return salvata;
     try { return await fetch(e.request); }
-    catch { return new Response('Parcella è offline e questa risorsa non è in cache.', { status: 503 }); }
+    catch { return new Response('Dashboard è offline e questa risorsa non è in cache.', { status: 503 }); }
   })());
 });
