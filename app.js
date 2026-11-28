@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-18';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-18';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-18';
+import * as M from './motore.js?v=2026.11.28-19';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-19';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-19';
 
-const VERSIONE_APP = '2026.11.28-18';
+const VERSIONE_APP = '2026.11.28-19';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -73,7 +73,7 @@ const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['p
 let vista = 'home', idVista = null;     // idVista: il cliente aperto, quando vista è 'cliente'
 const ui = {
   f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false },
-  grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', clienteMese: { id: null, mese: '' }, cercaProgetti: '', anno: M.oggi().slice(0, 4),
+  grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', clienteMese: { id: null, mese: '' }, cercaProgetti: '', meseHome: null, anno: M.oggi().slice(0, 4),
 };
 let bozza = null;          // la voce aperta nel foglio
 
@@ -154,7 +154,7 @@ function benvenuto() {
 function home() {
   const cc = M.committentiAttivi(stato);
   if (!cc.length) return benvenuto();
-  const oggi = M.oggi(), mese = M.meseDi(oggi), scorso = M.spostaMesi(mese, -1);
+  const oggi = M.oggi(), meseOra = M.meseDi(oggi), mese = ui.meseHome && ui.meseHome < meseOra ? ui.meseHome : meseOra, scorso = M.spostaMesi(mese, -1);
   const tot = M.totali(stato, M.voci(stato, { dal: mese + '-01', al: M.fineMese(mese) }));
   const totScorso = M.totali(stato, M.voci(stato, { dal: scorso + '-01', al: M.fineMese(scorso) }));
 
@@ -172,7 +172,7 @@ function home() {
           <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span><div class="avanza fine" style="margin-top:7px"><i style="width:${(t.ore / max * 100).toFixed(1)}%"></i></div></span>
           <span class="destra"><b class="num">${t.ore ? h(t.ore) + ' h' : eur(t.valore)}</b>${t.valore && t.ore ? `<small class="num">${eur(t.valore)}</small>` : ''}</span></button>`).join('')
         || `<div class="niente">Ancora nessuna ora a ${M.nomeMese(mese, false)}</div>`}</div>
-      ${righe.length > 6 ? `<button class="btn piccolo" style="margin-top:8px;justify-self:start" data-az="filtra-committente" data-id="${c.id}">Altri ${righe.length - 6}</button>` : ''}
+      ${righe.length > 6 ? `<button class="btn piccolo" style="margin-top:8px;justify-self:start" data-az="filtra-committente" data-id="${c.id}" data-mese="${mese}">Altri ${righe.length - 6}</button>` : ''}
     </section>`;
   };
 
@@ -193,8 +193,11 @@ function home() {
   const ultime = M.voci(stato).slice(0, 6).map(rigaVoce).join('');
   const monti = M.lista(stato.progetti).filter(p => p.attivo && p.monteOre).map(p => ({ p, ...M.contiProgetto(stato, p) }));
 
-  return `<div class="testa"><div><p class="sopra">${M.dataLunga(oggi, true)}</p><h1>${M.nomeMese(mese, false)}</h1></div>
-      <div class="azioni"><div class="in-tutto"><span>In tutto questo mese</span><b class="num">${h(tot.ore)} ore · ${eur(tot.valore)}</b></div>
+  return `<div class="testa"><div><p class="sopra">${M.dataLunga(oggi, true)}</p><h1>${M.nomeMese(mese, mese.slice(0, 4) !== oggi.slice(0, 4))}</h1></div>
+      <div class="azioni"><div class="passo"><button data-az="home-mese" data-n="-1" aria-label="Mese precedente" title="Mese precedente">${ic('sx')}</button>
+          <span style="min-width:128px">${M.nomeMese(mese)}</span><button data-az="home-mese" data-n="1" aria-label="Mese successivo" title="Mese successivo" ${mese >= meseOra ? 'disabled' : ''}>${ic('dx')}</button></div>
+        ${mese < meseOra ? '<button class="btn" data-az="home-mese" data-n="0">Mese corrente</button>' : ''}
+        <div class="in-tutto"><span>${mese === meseOra ? 'In tutto questo mese' : 'In tutto a ' + M.nomeMese(mese, false)}</span><b class="num">${h(tot.ore)} ore · ${eur(tot.valore)}</b></div>
         <button class="btn primario grande nascondi-tel" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
   <div class="pila entra">
     ${promemoria()}
@@ -1223,7 +1226,8 @@ const AZIONI = {
     const righe = M.righeFattura(stato, c, aperte.length ? aperte : M.voci(stato, { committente: c, dal: mese + '-01', al: M.fineMese(mese) }).filter(v => M.valoreVoce(stato, v) > 0 && !prog(v.progetto)?.sospeso));
     copia([['Descrizione', 'Quantità', 'Prezzo', 'Importo'], ...righe.map(r => [r.descrizione, n(r.quantita), n(r.prezzo), n(r.importo)])].map(r => r.join('\t')).join('\n'), 'Recap copiato'); },
   'vedi-mese': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese, committente: b.dataset.c, progetto: '', testo: '', senzaOre: false }; togliFoglio(); vai('attivita'); },
-  'filtra-committente': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: b.dataset.id, progetto: '', testo: '', senzaOre: false }; vai('attivita'); },
+  'home-mese': b => { const n = Number(b.dataset.n); ui.meseHome = n ? M.spostaMesi(ui.meseHome || M.meseDi(M.oggi()), n) : null; disegna(); },
+  'filtra-committente': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese || M.meseDi(M.oggi()), committente: b.dataset.id, progetto: '', testo: '', senzaOre: false }; vai('attivita'); },
   grafico: b => { ui.grafico = b.dataset.v; disegna(); },
   tabella: () => { ui.tabella = !ui.tabella; disegna(); },
   'filtra-progetto': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: prog(b.dataset.id).committente, progetto: b.dataset.id, testo: '' }; vai('attivita'); },

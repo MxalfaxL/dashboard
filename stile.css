@@ -299,6 +299,7 @@ button.voce:hover, .voce.cliccabile:hover { background: var(--incavo); }
 .passo { display: inline-flex; align-items: center; background: var(--incavo); border-radius: 999px; padding: 3px; }
 .passo button { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); }
 .passo button:hover { background: var(--carta); color: var(--ink); }
+.passo button[disabled] { opacity: .3; pointer-events: none; }
 .passo span { padding: 0 10px; font-weight: 600; font-size: 14px; min-width: 122px; text-align: center; text-transform: capitalize; }
 .somma { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-end; }
 .somma .grande { font-size: 40px; font-weight: 700; letter-spacing: -.04em; line-height: 1; }
