@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-10';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-10';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-10';
+import * as M from './motore.js?v=2026.11.28-11';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-11';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-11';
 
-const VERSIONE_APP = '2026.11.28-10';
+const VERSIONE_APP = '2026.11.28-11';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -345,7 +345,7 @@ function attivita() {
   const f = ui.f, cc = M.committentiAttivi(stato), mancanti = M.senzaOre(stato).length;
   if (!mancanti) f.senzaOre = false;
   const seg = (gruppo, valore, nome, extra = '') => `<button data-az="filtro" data-campo="${gruppo}" data-v="${valore}" class="${f[gruppo] === valore ? 'su' : ''}">${extra}${nome}</button>`;
-  const opzioni = M.progettiDi(stato, f.committente || null).filter(p => p.ultima || p.attivo)
+  const opzioni = M.progettiDi(stato, f.committente || null).filter(p => p.attivo || p.id === f.progetto)      // solo i clienti che segui
     .sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
   return `<div class="testa"><div><p class="sopra">Tutto quello che hai registrato</p><h1>Attività</h1></div>
       <div class="azioni nascondi-tel"><button class="btn primario grande" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
