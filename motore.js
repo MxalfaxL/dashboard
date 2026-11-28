@@ -4,11 +4,11 @@
    Stato:
      committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket, conInserimento,
                         rigaFattura, rigaFormazione, rigaCorpo, righePerMese, soloFatture, ordine, t} }
-     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso, rigaPerAttivita,
+     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso, rigaPerAttivita, attivitaStandard,
                         lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
                  Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
                  prezzo fisso (`lavori`). Una voce con `lavoro` va su quel lavoro, senza va a ore.
-     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, note, fattura, inserita, t} }
+     voci        { id: {id, data, progetto, lavoro, ore, formazione, importo, descr, ticket, contatto, note, fattura, inserita, t} }
                  (ore 0 senza importo = attività registrata ma con le ore ancora da inserire)
      fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, altro, pagata, dataPagamento,
                         righe: [{descrizione, quantita, unita, prezzo, importo}], note, t} }
@@ -219,7 +219,7 @@ export function voci(stato, f = {}) {
     if (f.al && v.data > f.al) return false;
     if (f.senzaOre && !oreMancanti(v)) return false;
     if (f.daInserire && !vaInserita(stato, v)) return false;
-    if (cerca && !`${v.descr || ''} ${v.note || ''} ${v.ticket || ''} ${p?.nome || ''} ${p?.dettaglio || ''}`.toLowerCase().includes(cerca)) return false;
+    if (cerca && !`${v.contatto || ''} ${v.descr || ''} ${v.note || ''} ${v.ticket || ''} ${p?.nome || ''} ${p?.dettaglio || ''}`.toLowerCase().includes(cerca)) return false;
     return true;
   }).sort((a, b) => b.data.localeCompare(a.data) || (b.t || 0) - (a.t || 0));
 }
@@ -356,13 +356,15 @@ export function righeFattura(stato, committente, elenco) {
   for (const v of elenco) {
     const p = stato.progetti[v.progetto];
     if (v.importo != null) {
-      aCorpo.push({ descrizione: (p?.rigaPerAttivita ? [v.descr] : [p?.nome, v.descr]).filter(Boolean).join(' - ') || p?.nome || '', quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
+      aCorpo.push({ descrizione: (p?.rigaPerAttivita ? [v.contatto, v.descr] : [p?.nome, v.descr]).filter(Boolean).join(' - ') || p?.nome || '', quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
       continue;
     }
     const tariffa = tariffaDi(stato, p, v.formazione);
-    if (p?.rigaPerAttivita) {                                // es. «Demo e lead»: in fattura ogni attività ha la sua riga, col suo testo
-      const ore = arrotonda(v.ore || 0);
-      singole.push({ descrizione: v.descr || p.nome, quantita: ore, unita: 'HH', prezzo: tariffa, importo: arrotonda(ore * tariffa), voci: [v.id], progetto: v.progetto });
+    if (p?.rigaPerAttivita) {                 // es. «Demo e lead»: una riga per contatto e attività («Rossi - Demo CRM»), ore sommate
+      const testoRiga = [v.contatto, v.descr].filter(Boolean).join(' - ') || p.nome;
+      let r = singole.find(x => x.progetto === v.progetto && x.prezzo === tariffa && x.descrizione.toLowerCase() === testoRiga.toLowerCase());
+      if (!r) singole.push(r = { descrizione: testoRiga, quantita: 0, unita: 'HH', prezzo: tariffa, importo: 0, voci: [], progetto: v.progetto });
+      r.quantita = arrotonda(r.quantita + (v.ore || 0)); r.importo = arrotonda(r.quantita * tariffa); r.voci.push(v.id);
       continue;
     }
     const k = `${v.progetto}|${tariffa}|${v.formazione ? 'f' : ''}|${c.righePerMese ? meseDi(v.data) : ''}`;
@@ -468,7 +470,7 @@ export function tabellaAttivita(stato, elenco, { conImporti = true, conMinuti = 
     const r = [v.data];
     if (piuCommittenti) r.push(stato.committenti[p?.committente]?.nome || '');
     const l = lavoroDellaVoce(p, v);
-    r.push(etichettaProgetto(p), (l ? l.nome + ' · ' : '') + (v.formazione ? 'Formazione · ' : '') + (v.descr || ''));
+    r.push(etichettaProgetto(p), (l ? l.nome + ' · ' : '') + (v.formazione ? 'Formazione · ' : '') + [v.contatto, v.descr].filter(Boolean).join(' - '));
     if (conTicket) r.push(v.ticket || '');
     r.push(v.ore || 0);
     if (conMinuti) r.push(oreInMinuti(v.ore));
@@ -501,7 +503,7 @@ export function riepilogoInTesto(stato, elenco, titolo, { conImporti = true } = 
     righe.push(`${etichettaProgetto(stato.progetti[id])}: ${scriviOre(t.ore)} h` + (conImporti && t.valore ? ` · ${scriviEuro(t.valore)}` : ''));
     const sue = elenco.filter(v => v.progetto === id).sort((a, b) => a.data.localeCompare(b.data));
     for (const v of sue) {
-      righe.push(`  ${dataBreve(v.data).slice(0, 5)}  ${scriviOre(v.ore)} h  ${(v.formazione ? 'Formazione · ' : '') + (v.descr || '')}${v.ticket ? ` (ticket ${v.ticket})` : ''}`.trimEnd());
+      righe.push(`  ${dataBreve(v.data).slice(0, 5)}  ${scriviOre(v.ore)} h  ${(v.formazione ? 'Formazione · ' : '') + [v.contatto, v.descr].filter(Boolean).join(' - ')}${v.ticket ? ` (ticket ${v.ticket})` : ''}`.trimEnd());
     }
     righe.push('');
   }

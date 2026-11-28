@@ -237,8 +237,9 @@ test('cliente in sospeso: le ore si registrano ma non entrano nel da fatturare',
 test('cliente con una riga di fattura per ogni attività (demo e lead)', () => {
   let s = statoProva();
   s = M.metti(s, 'progetti', { ...M.nuovoProgetto('beta', 'Demo e lead'), id: 'demo', rigaPerAttivita: true }, 2);
-  s = M.metti(s, 'voci', { id: 'd1', data: '2026-11-04', progetto: 'demo', ore: 1.5, importo: null, descr: 'Rossi - Demo CRM', note: '' }, 2);
-  s = M.metti(s, 'voci', { id: 'd2', data: '2026-11-06', progetto: 'demo', ore: 1, importo: null, descr: 'Bianchi - Demo Books', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'd1', data: '2026-11-04', progetto: 'demo', ore: 1, importo: null, contatto: 'Rossi', descr: 'Demo CRM', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'd2', data: '2026-11-06', progetto: 'demo', ore: 1, importo: null, contatto: 'Bianchi', descr: 'Demo Books', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'd3', data: '2026-11-17', progetto: 'demo', ore: 0.5, importo: null, contatto: 'Rossi', descr: 'Demo CRM', note: '' }, 2);   // stesso contatto, stessa attività: si sommano
   const righe = M.righeFattura(s, 'beta', M.daFatturare(s, 'beta').filter(v => v.progetto === 'demo'));
   assert.deepEqual(righe.map(r => [r.descrizione, r.quantita, r.unita, r.prezzo, r.importo]), [['Rossi - Demo CRM', 1.5, 'HH', 20, 30], ['Bianchi - Demo Books', 1, 'HH', 20, 20]]);
 });

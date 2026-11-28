@@ -4,7 +4,7 @@
 
    Quando cambia qualcosa nell'app, alza VERSIONE: il vecchio guscio viene
    buttato e il nuovo scaricato alla prima apertura con rete. */
-const VERSIONE = '2026.11.28-22';
+const VERSIONE = '2026.11.28-23';
 const CACHE = 'dashboard-' + VERSIONE;
 const GUSCIO = ['./', './index.html', './stile.css', './app.js', './motore.js', './sincro.js', './xlsx.js', './manifest.webmanifest',
                 './icona-180.png', './icona-192.png', './icona-512.png'];
