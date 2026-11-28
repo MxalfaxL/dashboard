@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-5';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-5';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-5';
+import * as M from './motore.js?v=2026.11.28-6';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-6';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-6';
 
-const VERSIONE_APP = '2026.11.28-5';
+const VERSIONE_APP = '2026.11.28-6';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -1268,4 +1268,12 @@ if (SOLO) {
   disegna();
 }
 sincronizza().then(() => { if (SOLO && !bozza && M.committentiAttivi(stato).length) { $('#contenuto').innerHTML = ''; apriVoce(); } });
+/* Quando arriva una versione nuova dell'app la pagina si ricarica da sola (non mentre stai scrivendo in una finestra). */
+const avevaSw = !!navigator.serviceWorker?.controller;
+let ricaricata = false;
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  if (!avevaSw || ricaricata) return;
+  if (foglioAperto() && !SOLO) return avvisa('Nuova versione pronta: si carica alla prossima apertura');
+  ricaricata = true; location.reload();
+});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
