@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-15';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-15';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-15';
+import * as M from './motore.js?v=2026.11.28-16';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-16';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-16';
 
-const VERSIONE_APP = '2026.11.28-15';
+const VERSIONE_APP = '2026.11.28-16';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -648,7 +648,7 @@ function apriPrepara(c) {
     numero: numeri.length ? String(Math.max(...numeri) + 1) : '', data: M.oggi() };
   disegnaPrepara();
 }
-const testoLavoro = x => `${(comm(x.progetto.committente)?.rigaFattura || 'Consulenza - Cliente {cliente}').replace('{cliente}', x.progetto.nome).replace(/\s*-\s*\{periodo\}|\{periodo\}|\{ore\}|\{minuti\}/g, '').trim()} - ${x.lavoro.nome}`;
+const testoLavoro = x => (comm(x.progetto.committente)?.rigaCorpo || '{cliente} - {lavoro}').replaceAll('{cliente}', x.progetto.nome).replaceAll('{lavoro}', x.lavoro.nome);
 function contiPrepara() {
   const co = comm(prepara.c), righe = M.righeFattura(stato, prepara.c, M.daFatturare(stato, prepara.c, prepara.finoA));
   const fissi = M.prezziFissi(stato, prepara.c).filter(x => x.daFatturare > 0);
@@ -1090,7 +1090,8 @@ function apriCommittente(id) {
       <div><div class="sezione"><h3>Righe di fattura</h3></div>
         <div class="pila" style="gap:10px">${campo('cRiga', 'Testo per le ore', c.rigaFattura || '', 'placeholder="Consulenza - Cliente {cliente}"')}
           ${campo('cRigaF', 'Testo per la formazione', c.rigaFormazione || '', 'placeholder="Formazione - Cliente {cliente}"')}
-          <p class="piccolo muto" style="margin-top:-4px">Puoi usare {cliente}, {periodo}, {ore} e {minuti}: vengono riempiti quando prepari la fattura.</p>
+          ${campo('cRigaC', 'Testo per i lavori a corpo', c.rigaCorpo || '', 'placeholder="{cliente} - {lavoro}"')}
+          <p class="piccolo muto" style="margin-top:-4px">Puoi usare {cliente}, {periodo}, {ore}, {minuti} e, per i lavori a corpo, {lavoro}: vengono riempiti quando prepari la fattura.</p>
           <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.righePerMese}" data-az="commuta" id="cPerMese"></button>Una riga per ogni mese</label></div></div>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.soloFatture}" data-az="commuta" id="cSolo"></button>Solo fatture: non registro più ore per questo committente</label>
     </div>
@@ -1103,7 +1104,7 @@ function salvaCommittente() {
   const c = { ...(id ? comm(id) : M.nuovoCommittente(stato, nome)), nome, colore: f.dataset.colore, tariffa: M.leggiEuro($('#cTariffa').value) || 0,
     tariffaFormazione: M.leggiEuro($('#cTariffaF').value), iva: M.leggiEuro($('#cIva').value) || 0, bollo: M.leggiEuro($('#cBollo').value) || 0,
     contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true', conTicket: $('#cTicket').getAttribute('aria-checked') === 'true',
-    rigaFattura: $('#cRiga').value.trim(), rigaFormazione: $('#cRigaF').value.trim(), righePerMese: $('#cPerMese').getAttribute('aria-checked') === 'true',
+    rigaFattura: $('#cRiga').value.trim(), rigaFormazione: $('#cRigaF').value.trim(), rigaCorpo: $('#cRigaC').value.trim(), righePerMese: $('#cPerMese').getAttribute('aria-checked') === 'true',
     soloFatture: $('#cSolo').getAttribute('aria-checked') === 'true' };
   salva('committenti', c); chiudiFoglio(); disegna(); avvisa(id ? 'Committente aggiornato' : 'Committente creato');
 }

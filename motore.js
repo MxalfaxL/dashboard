@@ -3,7 +3,7 @@
 
    Stato:
      committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket,
-                        rigaFattura, rigaFormazione, soloFatture, ordine, t} }
+                        rigaFattura, rigaFormazione, rigaCorpo, righePerMese, soloFatture, ordine, t} }
      progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso,
                         lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
                  Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
@@ -160,7 +160,7 @@ export function nuovoCommittente(stato, nome, extra = {}) {
   return {
     id: nuovoId('c'), nome: nome.trim(), colore: COLORI.find(c => !usati.has(c)) || COLORI[0],
     tariffa: 25, tariffaFormazione: null, iva: 0, bollo: 0, contiDal: null, conMinuti: false, conTicket: false,
-    rigaFattura: '', rigaFormazione: '', righePerMese: false, soloFatture: false,
+    rigaFattura: '', rigaFormazione: '', rigaCorpo: '', righePerMese: false, soloFatture: false,
     ordine: committenti(stato).length, ...extra,
   };
 }
