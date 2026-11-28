@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-13';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-13';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-13';
+import * as M from './motore.js?v=2026.11.28-14';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-14';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-14';
 
-const VERSIONE_APP = '2026.11.28-13';
+const VERSIONE_APP = '2026.11.28-14';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -73,7 +73,7 @@ const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['p
 let vista = 'home', idVista = null;     // idVista: il cliente aperto, quando vista è 'cliente'
 const ui = {
   f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false },
-  grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', anno: M.oggi().slice(0, 4),
+  grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', clienteMese: { id: null, mese: '' }, anno: M.oggi().slice(0, 4),
 };
 let bozza = null;          // la voce aperta nel foglio
 
@@ -393,8 +393,9 @@ function rigaVoceGiorno(v) {
     <span class="destra">${destraVoce(v, val)}</span></button>`;
 }
 
-function esporta(come, pid) {
-  const elenco = pid ? M.voci(stato, { progetto: pid }) : elencoFiltrato(), titolo = pid ? 'Ore ' + M.etichettaProgetto(prog(pid)) : titoloFiltro();
+function esporta(come, pid, mese) {
+  const elenco = pid ? M.voci(stato, { progetto: pid, ...(mese ? { dal: mese + '-01', al: M.fineMese(mese) } : {}) }) : elencoFiltrato();
+  const titolo = pid ? 'Ore ' + M.etichettaProgetto(prog(pid)) + (mese ? ' ' + M.nomeMese(mese) : '') : titoloFiltro();
   const conMinuti = elenco.length > 0 && elenco.every(v => comm(prog(v.progetto)?.committente)?.conMinuti);
   const conTicket = elenco.some(v => v.ticket || comm(prog(v.progetto)?.committente)?.conTicket);
   const tab = M.tabellaAttivita(stato, elenco, { conImporti: pref.conImporti, conMinuti, conTicket });
@@ -451,6 +452,8 @@ function cliente(id) {
   const monte = p.monteOre ? schedaMonte({ p, ...k }) : '';
   const gruppi = [];
   for (const v of tutte) { const m = M.meseDi(v.data); if (gruppi.at(-1)?.mese !== m) gruppi.push({ mese: m, voci: [] }); gruppi.at(-1).voci.push(v); }
+  if (ui.clienteMese.id !== id || !gruppi.some(g => g.mese === ui.clienteMese.mese)) ui.clienteMese = { id, mese: '' };
+  const filtro = ui.clienteMese.mese, visibili = filtro ? gruppi.filter(g => g.mese === filtro) : gruppi;
   const riga = v => { const val = M.valoreVoce(stato, v); return `<button class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span>
       <span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
@@ -471,11 +474,13 @@ function cliente(id) {
     <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><button class="btn piccolo" data-az="nuovo-lavoro" data-p="${id}">${ic('piu')}Aggiungi</button></header>
       ${lavori.length || monte ? `<div class="griglia g2">${lavori.map(schedaFisso).join('')}${monte}</div>`
         : '<div class="niente">Nessuno. Aggiungine uno per una configurazione o un lavoro a corpo: le ore di assistenza restano a parte.</div>'}</section>
-    <section class="scheda"><header><h2>Tutte le attività</h2><div class="azioni">
-        <button class="btn piccolo" data-az="copia-tabella" data-p="${id}" ${tutte.length ? '' : 'disabled'}>${ic('copia')}Copia tabella</button>
-        <button class="btn piccolo" data-az="copia-riepilogo" data-p="${id}" ${tutte.length ? '' : 'disabled'}>${ic('testo')}Riepilogo</button>
-        <button class="btn piccolo" data-az="excel" data-p="${id}" ${tutte.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></header>
-      ${gruppi.map(g => { const t = M.totali(stato, g.voci); return `<div class="sezione"><h3>${M.nomeMese(g.mese)}</h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
+    <section class="scheda"><header><h2>${filtro ? 'Attività di ' + M.nomeMese(filtro) : 'Tutte le attività'}</h2><div class="azioni filtri" style="margin:0">
+        <select class="ingresso" data-cliente-mese aria-label="Mese" style="text-transform:capitalize"><option value="">Tutti i mesi</option>
+          ${gruppi.map(g => `<option value="${g.mese}" ${g.mese === filtro ? 'selected' : ''}>${M.nomeMese(g.mese)}</option>`).join('')}</select>
+        <button class="btn piccolo" data-az="copia-tabella" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('copia')}Copia tabella</button>
+        <button class="btn piccolo" data-az="copia-riepilogo" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('testo')}Riepilogo</button>
+        <button class="btn piccolo" data-az="excel" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></header>
+      ${visibili.map(g => { const t = M.totali(stato, g.voci); return `<div class="sezione"><h3>${M.nomeMese(g.mese)}</h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
         <div class="lista">${g.voci.map(riga).join('')}</div>`; }).join('') || '<div class="niente">Ancora nessuna attività. Usa «+ Ore» qui sopra.</div>'}
     </section>
   </div>`;
@@ -776,6 +781,7 @@ function apriVoce(dati = {}) {
     committente: p?.committente || dati.committente || preferito, progetto: p?.id || null,
     lavoro: esistente ? (M.lavoroDellaVoce(p, esistente)?.id || null) : (p ? M.ultimoLavoro(stato, p) : null),
     formazione: !!esistente?.formazione, nuovoProgetto: false,
+    bloccato: !!p && (!!esistente || !!dati.progetto),          // attività già di un cliente: si modifica solo l'attività
   };
   apriFoglio(`<form class="foglio" id="fVoce" novalidate>
     <header><h2>${bozza.id ? 'Modifica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Dashboard ↗</a>'
@@ -786,8 +792,9 @@ function apriVoce(dati = {}) {
           <label class="campo"><input type="date" id="vData" value="${bozza.data}" aria-label="Data"></label>
           <button type="button" class="btn tondo" data-az="v-giorno" data-n="1" aria-label="Giorno dopo">${ic('dx')}</button>
           <button type="button" class="btn" data-az="v-oggi">Oggi</button></div></div>
+      <div id="vFisso" class="riga" style="justify-content:space-between;gap:12px" hidden></div>
       <div class="segmenti larghi" id="vComm" role="radiogroup" aria-label="Committente"></div>
-      <div><div class="etichetta" style="margin-bottom:8px">Progetto</div><div class="chips" id="vProgetti"></div></div>
+      <div id="vProgettiBlocco"><div class="etichetta" style="margin-bottom:8px">Progetto</div><div class="chips" id="vProgetti"></div></div>
       <div id="vLavoriBlocco" hidden><div class="etichetta" style="margin-bottom:8px">Queste ore sono</div><div class="chips" id="vLavori"></div></div>
       <div><div class="etichetta" style="margin-bottom:8px">Ore</div>
         <div class="ore-riga"><button type="button" class="btn tondo" data-az="v-ore" data-n="-0.5" aria-label="Mezz'ora in meno">−</button>
@@ -820,6 +827,10 @@ function aggiornaFoglioVoce() {
   const lista = M.progettiDi(stato, bozza.committente, { soloAttivi: true });
   const scelto = prog(bozza.progetto);
   if (scelto && !lista.some(p => p.id === scelto.id) && scelto.committente === bozza.committente) lista.unshift(scelto);   // una voce vecchia su un progetto ormai spento
+  const fisso = !!bozza.bloccato && !!scelto;
+  $('#vFisso').hidden = !fisso; $('#vComm').hidden = fisso; $('#vProgettiBlocco').hidden = fisso;
+  if (fisso) $('#vFisso').innerHTML = `<span style="display:flex;align-items:center;gap:9px;font-weight:620;font-size:17px;min-width:0">${pallino(scelto.committente)}${esc(M.etichettaProgetto(scelto))}
+      <span class="muto" style="font-weight:450;font-size:14px">· ${esc(comm(scelto.committente)?.nome || '')}</span></span><button type="button" class="btn piccolo chiaro" data-az="v-sblocca">Cambia cliente</button>`;
   $('#vProgetti').className = 'chips ' + classeC(bozza.committente);
   $('#vProgetti').innerHTML = lista.map(p => `<button type="button" class="chip ${p.id === bozza.progetto ? 'su' : ''}" data-az="v-progetto" data-id="${p.id}">${esc(M.etichettaProgetto(p))}</button>`).join('') +
     (bozza.nuovoProgetto ? `<input class="ingresso" id="vNuovoProgetto" placeholder="Nome del nuovo progetto, poi Invio" style="flex:1 1 220px;padding:8px 13px;border-radius:999px" enterkeyhint="done">`
@@ -1192,7 +1203,7 @@ const AZIONI = {
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
   'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },
   importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
-  'copia-tabella': b => esporta('tabella', b.dataset.p), 'copia-riepilogo': b => esporta('riepilogo', b.dataset.p), excel: b => esporta('excel', b.dataset.p),
+  'copia-tabella': b => esporta('tabella', b.dataset.p, b.dataset.mese), 'copia-riepilogo': b => esporta('riepilogo', b.dataset.p, b.dataset.mese), excel: b => esporta('excel', b.dataset.p, b.dataset.mese),
   'tab-progetti': b => { ui.tabProgetti = b.dataset.id; disegna(); },
   'quali-progetti': b => { ui.quali = b.dataset.v; disegna(); },
   attiva: b => { const p = prog(b.dataset.id); salva('progetti', { ...p, attivo: !p.attivo }); disegna(); avvisa(p.attivo ? `${p.nome} disattivato` : `${p.nome} attivato`); },
@@ -1222,6 +1233,7 @@ const AZIONI = {
   'v-comm': b => { if (bozza.committente !== b.dataset.id) { bozza.committente = b.dataset.id; bozza.progetto = null; bozza.lavoro = null; bozza.nuovoProgetto = false; } aggiornaFoglioVoce(); },
   'v-progetto': b => { bozza.progetto = b.dataset.id; bozza.lavoro = M.ultimoLavoro(stato, prog(b.dataset.id)); bozza.nuovoProgetto = false; aggiornaFoglioVoce(); if (!$('#vOre').value) $('#vOre').focus(); },
   'v-lavoro': b => { bozza.lavoro = b.dataset.id || null; aggiornaFoglioVoce(); },
+  'v-sblocca': () => { bozza.bloccato = false; aggiornaFoglioVoce(); },
   'v-nuovo-progetto': () => { bozza.nuovoProgetto = true; aggiornaFoglioVoce(); },
   'v-ore': b => { const n = Math.max(0, (M.leggiOre($('#vOre').value) || 0) + Number(b.dataset.n)); $('#vOre').value = n ? h(n) : ''; aggiornaAnteprima(); },
   'v-ore-fisse': b => { $('#vOre').value = h(Number(b.dataset.n)); aggiornaAnteprima(); if (!$('#vDescr').value && matchMedia('(hover: hover)').matches) $('#vDescr').focus(); },
@@ -1293,6 +1305,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.filtro && t.dataset.filtro !== 'testo') { ui.f[t.dataset.filtro] = t.value; return disegna(); }
+  if (t.dataset.clienteMese !== undefined) { ui.clienteMese.mese = t.value; return disegna(); }
   if (t.id === 'vData' && M.dataValida(t.value)) { bozza.data = t.value; return aggiornaFoglioVoce(); }
   if (t.id === 'vDescr') return aggiornaSuggeriti();
   if (t.id === 'prFino' && M.dataValida(t.value)) { tieniPrepara(); prepara.finoA = t.value; prepara.fuori.clear(); return disegnaPrepara(); }
