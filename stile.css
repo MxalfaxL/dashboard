@@ -273,6 +273,13 @@ button.voce:hover, .voce.cliccabile:hover { background: var(--incavo); }
 .piega > summary::-webkit-details-marker { display: none; }
 .piega > summary::after { content: "+"; font-size: 18px; font-weight: 500; color: var(--ink-3); }
 .piega[open] > summary::after { content: "−"; }
+.voce .destra small.segno { display: flex; justify-content: flex-end; align-items: center; gap: 5px; font-weight: 600; font-size: 11.5px; margin-top: 2px; }
+.voce .destra small.segno::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
+.voce .destra small.segno.fatt::before { background: var(--bene); } .voce .destra small.segno.da::before { background: var(--serio); }
+.voce .destra small.segno.da { color: var(--ink-2); }
+.voce.fatturata .testo, .voce.fatturata .nota, .voce.fatturata > span:first-child { opacity: .55; }
+.avvertenza { background: color-mix(in srgb, var(--attenzione) 14%, var(--carta)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--attenzione) 70%, transparent); border-radius: var(--raggio-s); padding: 12px 14px; font-size: 14px; line-height: 1.4; }
+.avvertenza b { display: block; margin-bottom: 2px; }
 .niente { color: var(--ink-3); font-size: 14px; padding: 10px 0; }
 .link-mese { font-weight: 620; text-decoration: underline; text-decoration-color: var(--filo-forte); text-underline-offset: 3px; }
 .link-mese:hover { text-decoration-color: var(--ink); }

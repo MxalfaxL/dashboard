@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-17';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-17';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-17';
+import * as M from './motore.js?v=2026.11.28-18';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-18';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-18';
 
-const VERSIONE_APP = '2026.11.28-17';
+const VERSIONE_APP = '2026.11.28-18';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -219,8 +219,16 @@ const etichetteVoce = v => {
   const l = M.lavoroDellaVoce(prog(v.progetto), v);
   return (l ? `<span class="etichetta-f">${esc(l.nome)}</span>` : '') + (v.formazione ? '<span class="etichetta-f">Formazione</span>' : '') + (v.ticket ? `<span class="etichetta-f">Ticket ${esc(v.ticket)}</span>` : '');
 };
-const destraVoce = (v, val) => M.oreMancanti(v) ? '<span class="stato attesa">Ore da inserire</span>'
-  : `<b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}`;
+/* A colpo d'occhio: già in fattura (non si tocca più a cuor leggero) oppure ancora da fatturare. */
+function segnoFattura(v) {
+  if (v.fattura) { const f = stato.fatture[v.fattura]; return `<small class="segno fatt">Fatturata${M.esiste(f) && f.numero ? ' · n. ' + esc(f.numero) : ''}</small>`; }
+  const p = prog(v.progetto);
+  if (M.lavoroDellaVoce(p, v)) return '<small class="segno">Prezzo fisso</small>';
+  if (p?.sospeso) return '<small class="segno">In sospeso</small>';
+  return M.valoreVoce(stato, v) > 0 ? '<small class="segno da">Da fatturare</small>' : '';
+}
+const destraVoce = (v, val) => (M.oreMancanti(v) ? '<span class="stato attesa">Ore da inserire</span>'
+  : `<b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}`) + segnoFattura(v);
 function rigaVoce(v) {
   const p = prog(v.progetto), val = M.valoreVoce(stato, v);
   return `<button class="voce" data-az="apri-voce" data-id="${v.id}">${pallino(p?.committente)}
@@ -459,7 +467,7 @@ function cliente(id) {
   if (!M.esiste(p)) return `<div class="scheda vuoto"><b>Cliente non trovato</b><button class="btn" data-vai="progetti" style="margin-top:12px">Vai ai progetti</button></div>`;
   const c = comm(p.committente), k = M.contiProgetto(stato, p), mese = M.meseDi(M.oggi());
   const tutte = M.voci(stato, { progetto: id }), delMese = M.totali(stato, tutte.filter(v => M.meseDi(v.data) === mese));
-  const aperte = M.daFatturare(stato, p.committente).filter(v => v.progetto === id);
+  const aperte = M.daFatturare(stato, p.committente).filter(v => v.progetto === id);          // le stesse voci (stessi oggetti) di `tutte`
   const daFatt = M.arrotonda(aperte.reduce((s, v) => s + M.valoreVoce(stato, v), 0));
   const lavori = M.lavoriDi(p).map(l => ({ progetto: p, lavoro: l, ...M.contiLavoro(stato, p, l) }));
   const monte = p.monteOre ? schedaMonte({ p, ...k }) : '';
@@ -467,10 +475,10 @@ function cliente(id) {
   for (const v of tutte) { const m = M.meseDi(v.data); if (gruppi.at(-1)?.mese !== m) gruppi.push({ mese: m, voci: [] }); gruppi.at(-1).voci.push(v); }
   if (ui.clienteMese.id !== id || !gruppi.some(g => g.mese === ui.clienteMese.mese)) ui.clienteMese = { id, mese: '' };
   const filtro = ui.clienteMese.mese, visibili = filtro ? gruppi.filter(g => g.mese === filtro) : gruppi;
-  const riga = v => { const val = M.valoreVoce(stato, v); return `<div class="voce cliccabile" data-az="apri-voce" data-id="${v.id}" role="button" tabindex="0" style="grid-template-columns:44px minmax(0,1fr) auto auto">
+  const riga = v => { const val = M.valoreVoce(stato, v); return `<div class="voce cliccabile ${v.fattura ? 'fatturata' : ''}" data-az="apri-voce" data-id="${v.id}" role="button" tabindex="0" style="grid-template-columns:44px minmax(0,1fr) auto auto">
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span>
       <span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
-      <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span>
+      <span class="destra">${destraVoce(v, val)}</span>
       <button class="btn tondo" data-az="duplica" data-id="${v.id}" title="Duplica: nuova attività uguale, con la data di oggi" aria-label="Duplica">${ic('copia')}</button></div>`; };
   return `<div class="testa"><div><button class="btn piccolo" data-az="indietro" style="margin-bottom:14px">${ic('sx')}Indietro</button>
         <p class="sopra" style="display:flex;align-items:center;gap:8px">${pallino(p.committente)}${esc(c?.nome || '')}${p.attivo ? '' : ' · non attivo'}</p>
@@ -494,7 +502,8 @@ function cliente(id) {
         <button class="btn piccolo" data-az="copia-tabella" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('copia')}Copia tabella</button>
         <button class="btn piccolo" data-az="copia-riepilogo" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('testo')}Riepilogo</button>
         <button class="btn piccolo" data-az="excel" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></header>
-      ${visibili.map(g => { const t = M.totali(stato, g.voci); return `<div class="sezione"><h3>${M.nomeMese(g.mese)}</h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
+      ${visibili.map(g => { const t = M.totali(stato, g.voci), daF = M.arrotonda(g.voci.filter(v => aperte.includes(v)).reduce((s, v) => s + M.valoreVoce(stato, v), 0));
+        return `<div class="sezione"><h3>${M.nomeMese(g.mese)} <span class="muto" style="font-weight:500;text-transform:none;letter-spacing:0">· ${daF ? 'da fatturare ' + eur(daF) : p.sospeso ? 'in sospeso' : t.valore ? 'tutto fatturato' : 'niente da fatturare'}</span></h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
         <div class="lista">${g.voci.map(riga).join('')}</div>`; }).join('') || '<div class="niente">Ancora nessuna attività. Usa «+ Ore» qui sopra.</div>'}
     </section>
   </div>`;
@@ -629,7 +638,7 @@ function apriMese(c, mese) {
   const gruppi = Object.entries(tot.progetti).sort((a, b) => M.etichettaProgetto(prog(a[0])).localeCompare(M.etichettaProgetto(prog(b[0])), 'it'));
   const riga = v => { const val = M.valoreVoce(stato, v); return `<button type="button" class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>
-      <span class="destra">${destraVoce(v, val)}${v.fattura ? '<small>fatturata</small>' : ''}</span></button>`; };
+      <span class="destra">${destraVoce(v, val)}</span></button>`; };
   const conto = (nome, v, forte = false) => v || forte ? `<div class="${forte ? 'forte' : ''}"><span>${nome}</span><b class="num">${eur(v)}</b></div>` : '';
   apriFoglio(`<div class="foglio ${classeC(c)}" id="fMese" style="width:min(720px, calc(100vw - 32px))">${testaFoglio(`<span style="text-transform:capitalize">${M.nomeMese(mese)}</span> · ${esc(co.nome)}`)}
     <div class="corpo-f">
@@ -802,6 +811,8 @@ function apriVoce(dati = {}) {
     <header><h2>${bozza.id ? 'Modifica attività' : dati.copiaDi ? 'Duplica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Dashboard ↗</a>'
       : `<button type="button" class="btn tondo" data-az="chiudi" aria-label="Chiudi">${ic('x')}</button>`}</header>
     <div class="corpo-f">
+      ${esistente?.fattura ? (() => { const ft = stato.fatture[esistente.fattura]; return `<div class="avvertenza"><b>Già in fattura${M.esiste(ft) && ft.numero ? ' n. ' + esc(ft.numero) + ' del ' + M.dataBreve(ft.data) : ''}${M.esiste(ft) && ft.pagata ? ', pagata' : ''}.</b>
+        Puoi sistemare descrizione, ticket e note. Se cambi ore, importo o cliente la fattura resta com'è.</div>`; })() : ''}
       <div><div class="etichetta" id="vQuando" style="margin-bottom:6px"></div>
         <div class="quando"><button type="button" class="btn tondo" data-az="v-giorno" data-n="-1" aria-label="Giorno prima">${ic('sx')}</button>
           <label class="campo"><input type="date" id="vData" value="${bozza.data}" aria-label="Data"></label>
@@ -896,6 +907,9 @@ function salvaVoce(ancora = false) {
   if (!ore && importo == null && !descr) { $('#vDescr').focus(); return avvisa('Senza ore serve almeno l\'attività: le ore le aggiungi dopo'); }
   const v = { ...(bozza.id ? { fattura: stato.voci[bozza.id]?.fattura || null } : {}), id: bozza.id || M.nuovoId('v'), data, progetto: bozza.progetto, lavoro: bozza.lavoro || null, ore: ore || 0, formazione: bozza.formazione,
     importo, descr, ticket: $('#vTicket').value.trim(), note: $('#vNote').value.trim() };
+  const prima = bozza.id ? stato.voci[bozza.id] : null;
+  if (prima?.fattura && (prima.ore !== v.ore || (prima.importo ?? null) !== (v.importo ?? null) || prima.progetto !== v.progetto || !!prima.formazione !== !!v.formazione || (prima.lavoro || null) !== v.lavoro)
+    && !confirm(`Questa attività è già nella fattura n. ${stato.fatture[prima.fattura]?.numero || ''}.\nStai cambiando ore, importo o cliente: la fattura resta com'è e i conti potrebbero non tornare più.\n\nSalvare lo stesso?`)) return;
   salva('voci', v);
   pref.committente = bozza.committente; salvaPref();
   const p = prog(v.progetto);
@@ -906,6 +920,7 @@ function salvaVoce(ancora = false) {
 }
 function eliminaVoce() {
   const v = stato.voci[bozza.id]; if (!v) return;
+  if (v.fattura && !confirm(`Questa attività è già nella fattura n. ${stato.fatture[v.fattura]?.numero || ''}.\nEliminarla non cambia la fattura.\n\nEliminare lo stesso?`)) return;
   cancella('voci', v.id); chiudiFoglio();
   if (SOLO) apriVoce({ data: v.data }); else disegna();
   avvisa('Attività eliminata', { nome: 'Annulla', fai: () => { salva('voci', v); SOLO ? aggiornaFoglioVoce() : disegna(); } });
