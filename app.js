@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-6';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-6';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-6';
+import * as M from './motore.js?v=2026.11.28-7';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-7';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-7';
 
-const VERSIONE_APP = '2026.11.28-6';
+const VERSIONE_APP = '2026.11.28-7';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -542,7 +542,7 @@ function economia() {
       <div><span>Da incassare</span><b class="num">${eur(t.daIncassare)}</b><small class="num">incassato ${eur(t.incassato)}</small></div>
       <div><span>Da fatturare</span><b class="num">${eur(t.daFatturare + t.daFatturareFissi)}</b><small>lavoro non ancora in fattura</small></div>
     </div>
-    <div class="griglia ${cc.length === 3 ? 'g3' : 'g2'}">${cc.map(blocco).join('')}</div>
+    <div class="griglia ${attivi.length === 3 ? 'g3' : 'g2'}">${attivi.map(blocco).join('')}</div>
     <section class="scheda"><header><h2>Fatture del ${ui.anno}</h2><button class="btn piccolo" data-az="nuova-fattura">${ic('piu')}Aggiungi a mano</button></header>
       <div class="lista">${elencoFatture.map(rigaFattura).join('') || `<div class="niente">Nessuna fattura registrata.</div>`}</div></section>
     <section class="scheda"><header><h2>Mese per mese</h2><span class="muto piccolo">Tocca un importo per vedere cosa c'è dentro</span></header><div class="scorri"><table class="tab-dati">
@@ -655,13 +655,14 @@ function sganciaFattura(id) {
 
 /* ---------- impostazioni ---------- */
 function impostazioni() {
-  const cc = M.committenti(stato), tokenTimbro = (leggiJson('timbro.github') || {}).token;
+  const tutti = M.committenti(stato), cc = tutti.filter(c => !c.soloFatture), soli = tutti.filter(c => c.soloFatture), tokenTimbro = (leggiJson('timbro.github') || {}).token;
   return `<div class="testa"><div><p class="sopra">Committenti, tariffe e sincronizzazione</p><h1>Impostazioni</h1></div></div>
   <div class="pila" style="max-width:760px">
     <section class="scheda"><header><h2>Committenti</h2><button class="btn piccolo" data-az="nuovo-committente">${ic('piu')}Nuovo</button></header>
       <div class="lista">${cc.map(c => `<button class="voce" data-az="apri-committente" data-id="${c.id}">${pallino(c.id)}
         <span><span class="titolo">${esc(c.nome)}</span><span class="testo">${eur(c.tariffa)}/h${c.tariffaFormazione ? ` · formazione ${eur(c.tariffaFormazione)}/h` : ''} · ${c.iva ? 'IVA ' + h(c.iva) + '%' : 'senza IVA'}${c.bollo ? ` · bollo ${eur(c.bollo)}` : ''}</span></span>
-        <span class="destra"><span class="btn piccolo">Modifica</span></span></button>`).join('') || '<div class="vuoto">Nessun committente</div>'}</div></section>
+        <span class="destra"><span class="btn piccolo">Modifica</span></span></button>`).join('') || '<div class="vuoto">Nessun committente</div>'}</div>
+      ${soli.length ? `<p class="piccolo muto" style="margin-top:12px">Solo nelle fatture, non più seguiti: ${soli.map(c => `<button data-az="apri-committente" data-id="${c.id}" style="text-decoration:underline">${esc(c.nome)}</button>`).join(', ')}</p>` : ''}</section>
     <section class="scheda"><header><h2>Sincronizzazione</h2><span class="stato ${collegato() ? 'bene' : ''}">${collegato() ? 'Collegato' : 'Solo su questo dispositivo'}</span></header>
       <p class="tenue" style="margin-bottom:14px">I dati stanno in un repository privato del tuo GitHub: così li ritrovi uguali su computer, iPad e iPhone. Il token resta solo su questo dispositivo.</p>
       <form id="fGit" class="pila" style="gap:12px"><div class="due"><label class="campo"><span>Utente GitHub</span><input id="gUtente" value="${esc(git.utente)}" autocomplete="off" autocapitalize="off"></label>
@@ -941,9 +942,9 @@ function eliminaLavoro() {
 
 /* --- fattura --- */
 function apriFattura(id, nuova = {}) {
-  const cc = M.committenti(stato);
-  if (!cc.length) return;
   const esistente = id ? stato.fatture[id] : null;
+  const cc = M.committenti(stato).filter(c => !c.soloFatture || c.id === esistente?.committente);
+  if (!cc.length) return;
   const f = esistente || { committente: nuova.committente || cc[0].id, numero: '', data: M.oggi(), descr: '', imponibile: null, iva: null, bollo: null, altro: null,
     pagata: false, dataPagamento: null, note: '' };
   const collegate = id ? M.lista(stato.voci).filter(v => v.fattura === id).length : 0;
