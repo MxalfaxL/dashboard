@@ -1,0 +1,983 @@
+/* Parcella — interfaccia e orchestrazione.
+   Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
+import * as M from './motore.js?v=2026.11.28';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28';
+
+const VERSIONE_APP = '2026.11.28';
+const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
+if (SOLO) document.body.classList.add('solo');
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const h = M.scriviOre, eur = M.scriviEuro;
+
+const ICONE = {
+  casa: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  lista: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  cartelle: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  euro: '<path d="M18 6.5a7 7 0 1 0 0 11M4 10h9M4 14h9"/>',
+  regola: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>',
+  piu: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  sx: '<path d="M15 5l-7 7 7 7"/>', dx: '<path d="M9 5l7 7-7 7"/>',
+  copia: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  giu: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', testo: '<path d="M5 6h14M5 11h14M5 16h9"/>',
+  tabella: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 10h17M9.5 4.5v15"/>',
+  cestino: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+};
+const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONE[n]}</svg>`;
+const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--primario)"/>
+  <rect x="8.5" y="8" width="4.5" height="16" rx="2" fill="var(--su-primario)"/><rect x="15" y="8" width="9" height="4.5" rx="2" fill="var(--blu)"/>
+  <rect x="15" y="14.5" width="9" height="4.5" rx="2" fill="var(--arancio)"/></svg>`;
+
+/* ---------- memoria del dispositivo ---------- */
+const memoria = {};
+const archivio = {
+  leggi(k) { try { return localStorage.getItem(k); } catch { return memoria[k] ?? null; } },
+  scrivi(k, v) { try { localStorage.setItem(k, v); } catch { memoria[k] = v; } },
+};
+const leggiJson = k => { try { return JSON.parse(archivio.leggi(k)); } catch { return null; } };
+const K = { stato: 'parcella.stato', git: 'parcella.github', mod: 'parcella.modificati', pref: 'parcella.preferenze' };
+
+let stato = M.normalizza(leggiJson(K.stato));
+let git = { utente: 'MxalfaxL', repo: 'parcella-dati', token: '', ...(leggiJson(K.git) || {}) };
+let pref = { tema: 'auto', animazioni: true, committente: null, conImporti: true, ...(leggiJson(K.pref) || {}) };
+const modificati = new Set(leggiJson(K.mod) || []);
+const salvaStato = () => archivio.scrivi(K.stato, JSON.stringify(stato));
+const salvaMod = () => archivio.scrivi(K.mod, JSON.stringify([...modificati]));
+const salvaPref = () => archivio.scrivi(K.pref, JSON.stringify(pref));
+const salvaGit = () => archivio.scrivi(K.git, JSON.stringify(git));
+
+function dopoModifica(chiavi) {
+  salvaStato(); [].concat(chiavi).forEach(k => modificati.add(k)); salvaMod(); pianificaSincro();
+}
+function salva(raccolta, elemento) { stato = M.metti(stato, raccolta, elemento); dopoModifica(`${raccolta}/${elemento.id}`); }
+function cancella(raccolta, id) { stato = M.togli(stato, raccolta, id); dopoModifica(`${raccolta}/${id}`); }
+
+const comm = id => stato.committenti[id];
+const prog = id => stato.progetti[id];
+const classeC = id => 'c-' + (comm(id)?.colore || 'blu');
+const pallino = id => `<i class="pallino ${classeC(id)}"></i>`;
+
+/* ---------- stato dell'interfaccia ---------- */
+const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['progetti', 'Progetti', 'cartelle'],
+  ['economia', 'Economia', 'euro'], ['impostazioni', 'Impostazioni', 'regola']];
+let vista = 'home';
+const ui = {
+  f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '' },
+  grafico: 'ore', tabella: false, tabProgetti: null, soloAttivi: true, anno: M.oggi().slice(0, 4),
+};
+let bozza = null;          // la voce aperta nel foglio
+
+function avvisa(testo, azione) {
+  const el = $('#avviso');
+  el.innerHTML = `<span>${esc(testo)}</span>` + (azione ? `<button type="button">${esc(azione.nome)}</button>` : '');
+  if (azione) el.querySelector('button').onclick = () => { el.classList.remove('su'); azione.fai(); };
+  el.classList.add('su');
+  clearTimeout(avvisa.t); avvisa.t = setTimeout(() => el.classList.remove('su'), azione ? 6000 : 2400);
+}
+async function copia(testo, cosa) {
+  try { await navigator.clipboard.writeText(testo); }
+  catch {
+    const t = Object.assign(document.createElement('textarea'), { value: testo });
+    document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+  avvisa(cosa + ' negli appunti');
+}
+
+/* ---------- guscio: barra, cima, tab ---------- */
+function disegnaGuscio() {
+  $('#barra').innerHTML = `<div class="logo">${LOGO}<span>Parcella</span></div>
+    <button class="btn primario" data-az="nuova">${ic('piu')}<span>Registra ore</span><kbd>N</kbd></button>
+    ${VISTE.map(([id, nome, icona], i) => `<button class="nav-voce" data-vai="${id}">${ic(icona)}<span>${nome}</span><kbd>${i + 1}</kbd></button>`).join('')}
+    <div class="spazio"></div><button class="sync" data-vai="impostazioni" data-sync><i></i><span></span></button>`;
+  $('#cima').innerHTML = `<div class="logo">${LOGO}<span>Parcella</span></div><div class="spazio"></div>
+    <button class="sync" data-vai="impostazioni" data-sync aria-label="Sincronizzazione"><i></i><span></span></button>
+    <button class="btn tondo" data-vai="impostazioni" aria-label="Impostazioni">${ic('regola')}</button>`;
+  const t = VISTE.slice(0, 4).map(([id, nome, icona]) => `<button data-vai="${id}">${ic(icona)}${nome}</button>`);
+  t.splice(2, 0, `<button class="piu" data-az="nuova" aria-label="Registra ore">${ic('piu')}</button>`);
+  $('#tab').innerHTML = t.join('');
+}
+
+function disegna() {
+  if (SOLO) { aggiornaFoglioVoce(); return; }
+  $$('[data-vai]').forEach(b => b.classList.toggle('attiva', b.dataset.vai === vista));
+  $('#contenuto').innerHTML = ({ home, attivita, progetti, economia, impostazioni })[vista]();
+  if (vista === 'home') { disegnaGrafico(); animaCifra(); }
+  disegnaSync();
+}
+function vai(v, conTransizione = true) {
+  if (!VISTE.some(x => x[0] === v)) v = 'home';
+  const cambia = () => { vista = v; disegna(); scrollTo(0, 0); };
+  if (history.state?.vista !== v) history.pushState({ vista: v }, '', v === 'home' ? location.pathname : '#' + v);
+  if (conTransizione && pref.animazioni !== false && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(cambia);
+  else cambia();
+}
+
+/* ---------- home ---------- */
+function benvenuto() {
+  return `<div class="scheda vuoto" style="padding:56px 24px;max-width:560px;margin:8vh auto">
+    <div style="width:56px;margin:0 auto 18px">${LOGO}</div><b style="font-size:22px">Benvenuto in Parcella</b>
+    <p>Collega il repository dei dati per ritrovare ore, progetti e conti su tutti i tuoi dispositivi.</p>
+    <div class="azioni" style="justify-content:center;margin-top:22px">
+      <button class="btn primario grande" data-vai="impostazioni">Collega GitHub</button>
+      <button class="btn grande" data-az="nuovo-committente">Parti da zero</button></div></div>`;
+}
+
+function home() {
+  const cc = M.committenti(stato);
+  if (!cc.length) return benvenuto();
+  const oggi = M.oggi(), mese = M.meseDi(oggi), scorso = M.spostaMesi(mese, -1);
+  const tot = M.totali(stato, M.voci(stato, { dal: mese + '-01', al: M.fineMese(mese) }));
+  const totScorso = M.totali(stato, M.voci(stato, { dal: scorso + '-01', al: M.fineMese(scorso) }));
+  const eco = M.economia(stato, oggi.slice(0, 4), oggi);
+  const conOre = cc.filter(c => tot.committenti[c.id]?.ore > 0);
+
+  /* la settimana, da lunedì */
+  const lun = M.lunedi(oggi), giorni = Array.from({ length: 7 }, (_, i) => M.spostaGiorni(lun, i));
+  const perGiorno = giorni.map(g => M.totali(stato, M.voci(stato, { dal: g, al: g })));
+  const maxGiorno = Math.max(8, ...perGiorno.map(t => t.ore));
+  const oreSettimana = M.arrotonda(perGiorno.reduce((s, t) => s + t.ore, 0));
+  const colonne = giorni.map((g, i) => {
+    const t = perGiorno[i];
+    const pezzi = cc.filter(c => t.committenti[c.id]?.ore > 0)
+      .map(c => `<i class="${classeC(c.id)}" style="height:${(t.committenti[c.id].ore / maxGiorno * 100).toFixed(1)}%"></i>`).join('');
+    const etichetta = `${M.dataLunga(g)}: ${t.ore ? h(t.ore) + ' ore' : 'niente'}`;
+    return `<button class="col ${g === oggi ? 'oggi' : ''}" data-az="nuova" data-data="${g}" title="${esc(etichetta)}" aria-label="${esc(etichetta)}">
+      <span class="tot num">${t.ore ? h(t.ore) : ''}</span><span class="pila-ore">${pezzi}</span><span class="gi">${M.GIORNI[M.daChiave(g).getDay()][0].toUpperCase()}</span></button>`;
+  }).join('');
+
+  const diviso = campo => cc.filter(c => eco.committenti[c.id][campo] > 0)
+    .map(c => `<span>${pallino(c.id)}${eur(eco.committenti[c.id][campo])}</span>`).join('') || '<span>—</span>';
+  const tessera = (nome, valore, sotto) => `<button class="scheda tessera" data-vai="economia" style="text-align:left">
+    <span class="nome">${nome}</span><span class="valore">${valore}</span><span class="sotto">${sotto}</span></button>`;
+
+  /* progetti attivi: prima chi ha più ore nel mese */
+  const attivi = M.progettiDi(stato, null, { soloAttivi: true })
+    .map(p => ({ p, ore: tot.progetti[p.id]?.ore || 0 })).sort((a, b) => b.ore - a.ore || b.p.ultima.localeCompare(a.p.ultima));
+  const maxProg = Math.max(1, ...attivi.map(a => a.ore));
+  const righeProgetti = attivi.slice(0, 9).map(({ p, ore }) => `<button class="voce ${classeC(p.committente)}" data-az="filtra-progetto" data-id="${p.id}">
+      ${pallino(p.committente)}<span><span class="titolo">${esc(M.etichettaProgetto(p))}</span>
+      <span class="testo">${p.ultima ? 'Ultima attività: ' + M.dataVicina(p.ultima).toLowerCase() : 'Nessuna attività'}</span>
+      ${ore ? `<div class="avanza fine" style="margin-top:7px"><i style="width:${(ore / maxProg * 100).toFixed(1)}%"></i></div>` : ''}</span>
+      <span class="destra"><b class="num">${ore ? h(ore) + ' h' : '—'}</b><small>${ore ? eur(tot.progetti[p.id].valore) : 'questo mese'}</small></span></button>`).join('');
+
+  const ultime = M.voci(stato).slice(0, 7).map(rigaVoce).join('');
+  const aperti = M.prezziFissi(stato).filter(x => x.pagamento !== 'saldato' || !x.progetto.finito);
+  const monti = M.lista(stato.progetti).filter(p => p.attivo && p.monteOre).map(p => ({ p, ...M.contiProgetto(stato, p) }));
+
+  return `<div class="testa"><div><p class="sopra">${M.dataLunga(oggi, true)}</p><h1>${M.nomeMese(mese, false)}</h1></div>
+      <div class="azioni nascondi-tel"><button class="btn primario grande" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
+  <div class="pila entra">
+    <section class="scheda eroe">
+      <div><div class="tenue" style="font-weight:560">Ore di ${M.nomeMese(mese, false)}</div>
+        <div class="cifra"><span id="cifra" data-v="${tot.ore}">${h(tot.ore)}</span><small>h</small></div>
+        <div class="tenue">${tot.giorni} ${tot.giorni === 1 ? 'giorno lavorato' : 'giorni lavorati'} · ${eur(tot.valore)} maturati
+          <span class="muto">· ${M.nomeMese(scorso, false)}: ${h(totScorso.ore)} h</span></div>
+        <div class="riparto ${conOre.length ? '' : 'vuoto'}">${conOre.map(c => `<i class="${classeC(c.id)}" style="flex-grow:${tot.committenti[c.id].ore}"></i>`).join('')}</div>
+        <div class="legenda">${cc.map(c => `<div>${pallino(c.id)}<span>${esc(c.nome)}</span><b class="num">${h(tot.committenti[c.id]?.ore || 0)} h</b><span class="v num">${eur(tot.committenti[c.id]?.valore || 0)}</span></div>`).join('')}</div>
+      </div>
+      <div class="settimana"><div class="riga" style="justify-content:space-between"><span class="tenue" style="font-weight:560">Questa settimana</span><b class="num">${h(oreSettimana)} h</b></div>
+        <div class="colonne">${colonne}</div>
+        <div class="piccolo muto">Oggi: ${perGiorno[giorni.indexOf(oggi)].ore ? h(perGiorno[giorni.indexOf(oggi)].ore) + ' h registrate' : 'ancora niente registrato'}. Tocca un giorno per aggiungere ore.</div></div>
+    </section>
+    <div class="griglia g4">
+      ${tessera('Maturato a ' + M.nomeMese(mese, false), eur(tot.valore), cc.filter(c => tot.committenti[c.id]?.valore > 0).map(c => `<span>${pallino(c.id)}${eur(tot.committenti[c.id].valore)}</span>`).join('') || '<span>—</span>')}
+      ${tessera('Da fatturare', eur(eco.totale.daFatturare), diviso('daFatturare'))}
+      ${tessera('Da incassare', eur(eco.totale.daIncassare), diviso('daIncassare'))}
+      ${tessera('Maturato nel ' + eco.anno, eur(eco.totale.maturato), `<span>${h(eco.totale.ore)} ore</span><span>fatturato ${eur(eco.totale.imponibile)}</span>`)}
+    </div>
+    <section class="scheda"><header><h2>Ultimi 12 mesi</h2>
+        <div class="azioni"><div class="segmenti"><button data-az="grafico" data-v="ore" class="${ui.grafico === 'ore' ? 'su' : ''}">Ore</button><button data-az="grafico" data-v="euro" class="${ui.grafico === 'euro' ? 'su' : ''}">Euro</button></div>
+        <button class="btn tondo ${ui.tabella ? 'primario' : ''}" data-az="tabella" aria-label="Mostra come tabella" title="Mostra come tabella">${ic('tabella')}</button></div></header>
+      <div class="chiavi" style="margin-bottom:10px">${cc.map(c => `<span class="${classeC(c.id)}"><i></i>${esc(c.nome)}</span>`).join('')}</div>
+      <div class="grafico" id="grafico"></div></section>
+    <div class="griglia g2">
+      <section class="scheda"><header><h2>Progetti attivi</h2><button class="btn piccolo" data-vai="progetti">Gestisci</button></header>
+        <div class="lista">${righeProgetti || '<div class="vuoto">Nessun progetto attivo</div>'}</div></section>
+      <section class="scheda"><header><h2>Ultime attività</h2><button class="btn piccolo" data-vai="attivita">Tutte</button></header>
+        <div class="lista">${ultime || '<div class="vuoto"><b>Ancora niente</b>Registra le prime ore con il tasto +</div>'}</div></section>
+    </div>
+    ${aperti.length || monti.length ? `<section class="scheda"><header><h2>Prezzo fisso e pacchetti</h2><button class="btn piccolo" data-vai="economia">Economia</button></header>
+      <div class="griglia g2">${aperti.map(schedaFisso).join('')}${monti.map(schedaMonte).join('')}</div></section>` : ''}
+  </div>`;
+}
+
+function rigaVoce(v) {
+  const p = prog(v.progetto), val = M.valoreVoce(stato, v);
+  return `<button class="voce" data-az="apri-voce" data-id="${v.id}">${pallino(p?.committente)}
+    <span><span class="titolo">${esc(M.etichettaProgetto(p))} <span class="muto" style="font-weight:450">· ${M.dataVicina(v.data)}</span></span>
+    <span class="testo">${v.formazione ? '<span class="etichetta-f">Formazione</span>' : ''}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
+    <span class="destra"><b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}</span></button>`;
+}
+const STATI_FISSO = { saldato: ['bene', 'Saldato'], parziale: ['attesa', 'Pagato in parte'], aperto: ['serio', 'Da incassare'] };
+function schedaFisso(x) {
+  const p = x.progetto, [cl, nome] = STATI_FISSO[x.pagamento];
+  return `<button class="voce ${classeC(p.committente)}" data-az="apri-progetto" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
+    <span><span class="titolo">${esc(p.nome)}</span><span class="testo">${esc(p.dettaglio || 'Prezzo fisso')}</span>
+      <div class="avanza" style="margin:9px 0 6px"><i style="width:${x.importo ? Math.min(100, x.incassato / x.importo * 100).toFixed(1) : 0}%"></i></div>
+      <span class="piccolo muto num">${eur(x.incassato)} di ${eur(x.importo)}${x.residuo ? ` · mancano ${eur(x.residuo)}` : ''}${x.resaOraria ? ` · ${h(x.ore)} h, ${eur(x.resaOraria)}/h` : ''}</span></span>
+    <span class="destra"><span class="stato ${cl}">${nome}</span>${p.finito ? '<small>Lavoro finito</small>' : '<small>In corso</small>'}</span></button>`;
+}
+function schedaMonte(x) {
+  const p = x.p, finito = x.monteResiduo <= 0;
+  return `<button class="voce ${classeC(p.committente)}" data-az="apri-progetto" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
+    <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span><span class="testo">Pacchetto di ${h(p.monteOre)} ore${p.monteDal ? ' dal ' + M.dataBreve(p.monteDal) : ''}</span>
+      <div class="avanza" style="margin:9px 0 6px"><i style="width:${Math.min(100, x.monteUsato / p.monteOre * 100).toFixed(1)}%"></i></div>
+      <span class="piccolo muto num">Usate ${h(x.monteUsato)} h</span></span>
+    <span class="destra"><span class="stato ${finito ? 'serio' : x.monteResiduo <= p.monteOre * .2 ? 'attesa' : 'bene'}">${finito ? 'Esaurito' : 'Restano ' + h(x.monteResiduo) + ' h'}</span></span></button>`;
+}
+
+function animaCifra() {
+  const el = $('#cifra'); if (!el) return;
+  const fine = Number(el.dataset.v) || 0;
+  if (!fine || pref.animazioni === false || matchMedia('(prefers-reduced-motion: reduce)').matches || animaCifra.fatto === fine) return;
+  animaCifra.fatto = fine;
+  const inizio = performance.now(), durata = 700;
+  const passo = ora => {
+    const t = Math.min(1, (ora - inizio) / durata), e = 1 - (1 - t) ** 3;
+    el.textContent = h(t < 1 ? Math.round(fine * e * 2) / 2 : fine);
+    if (t < 1) requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+
+/* ---------- grafico a colonne degli ultimi 12 mesi ---------- */
+function passoPulito(grezzo) {
+  const p = 10 ** Math.floor(Math.log10(Math.max(grezzo, 1e-9)));
+  return [1, 2, 2.5, 5, 10].map(m => m * p).find(x => x >= grezzo) || 10 * p;
+}
+function disegnaGrafico() {
+  const el = $('#grafico'); if (!el) return;
+  const cc = M.committenti(stato), serie = M.serieMesi(stato, M.meseDi(M.oggi()), 12);
+  const campo = ui.grafico === 'euro' ? 'valore' : 'ore', scrivi = ui.grafico === 'euro' ? v => eur(v) : v => h(v) + ' h';
+  if (ui.tabella) {
+    el.innerHTML = `<div class="scorri"><table class="tab-dati"><thead><tr><th>Mese</th>${cc.map(c => `<th>${esc(c.nome)}</th>`).join('')}<th>Totale</th></tr></thead><tbody>
+      ${serie.slice().reverse().map(r => `<tr><td style="text-transform:capitalize">${M.nomeMese(r.mese)}</td>${cc.map(c => `<td class="${r[campo][c.id] ? '' : 'zero'}">${scrivi(r[campo][c.id] || 0)}</td>`).join('')}<td><b>${scrivi(r[campo + 'Tot'])}</b></td></tr>`).join('')}
+      </tbody></table></div>`;
+    return;
+  }
+  const W = Math.max(280, el.clientWidth), H = W < 480 ? 200 : 250, mg = { s: 24, d: 4, g: 26, si: ui.grafico === 'euro' ? 46 : 34 };
+  const max = Math.max(1, ...serie.map(r => r[campo + 'Tot'])), passo = passoPulito(max / 4), cima = Math.ceil(max / passo) * passo;
+  const banda = (W - mg.si - mg.d) / serie.length, spess = Math.min(24, Math.max(8, banda * .56));
+  const y = v => mg.s + (H - mg.s - mg.g) * (1 - v / cima), base = y(0);
+  const tacche = Array.from({ length: Math.round(cima / passo) + 1 }, (_, i) => M.arrotonda(i * passo));
+  const iMax = serie.reduce((m, r, i) => r[campo + 'Tot'] > serie[m][campo + 'Tot'] ? i : m, 0);
+  const griglia = tacche.map(t => `<line class="${t ? 'griglia-y' : 'base'}" x1="${mg.si}" x2="${W - mg.d}" y1="${y(t)}" y2="${y(t)}"/>
+    <text x="${mg.si - 8}" y="${y(t) + 4}" text-anchor="end">${ui.grafico === 'euro' ? M.scriviEuro(t, false) : h(t)}</text>`).join('');
+  const colonne = serie.map((r, i) => {
+    const x = mg.si + banda * i + (banda - spess) / 2, cx = x + spess / 2;
+    let sotto = 0;
+    const presenti = cc.filter(c => r[campo][c.id] > 0);
+    const pezzi = presenti.map((c, k) => {
+      const yb = y(sotto) - (k ? 2 : 0), yt = y(sotto += r[campo][c.id]), ultimo = k === presenti.length - 1, rg = ultimo ? Math.min(4, Math.max(0, (yb - yt) / 2)) : 0;
+      if (yb - yt < .5) return '';
+      return `<path class="${classeC(c.id)}" fill="var(--c)" d="M${x},${yb}V${yt + rg}Q${x},${yt} ${x + rg},${yt}H${x + spess - rg}Q${x + spess},${yt} ${x + spess},${yt + rg}V${yb}Z"/>`;
+    }).join('');
+    const etichetta = M.MESI[Number(r.mese.slice(5)) - 1];
+    const cap = r[campo + 'Tot'] > 0 && (i === serie.length - 1 || i === iMax)
+      ? `<text class="cap" x="${cx}" y="${y(r[campo + 'Tot']) - 7}" text-anchor="middle">${ui.grafico === 'euro' ? M.scriviEuro(r[campo + 'Tot'], false) : h(r[campo + 'Tot'])}</text>` : '';
+    return `<g class="colonna" tabindex="0" data-i="${i}" role="img" aria-label="${esc(M.nomeMese(r.mese) + ': ' + scrivi(r[campo + 'Tot']))}">
+      <rect class="zona" x="${mg.si + banda * i + 1}" y="${mg.s - 14}" width="${banda - 2}" height="${base - mg.s + 14}" rx="8"/>${pezzi}${cap}
+      <text x="${cx}" y="${H - 7}" text-anchor="middle">${banda >= 30 ? etichetta.slice(0, 3) : etichetta[0].toUpperCase()}</text></g>`;
+  }).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="group" aria-label="${ui.grafico === 'euro' ? 'Euro maturati' : 'Ore lavorate'} per mese, ultimi 12 mesi">${griglia}${colonne}</svg><div class="fumetto" hidden></div>`;
+
+  const fumetto = $('.fumetto', el);
+  const mostra = g => {
+    const i = Number(g.dataset.i), r = serie[i];
+    fumetto.innerHTML = `<h4>${M.nomeMese(r.mese)}</h4>` + cc.filter(c => r[campo][c.id]).map(c =>
+      `<div class="${classeC(c.id)}"><i></i><span>${esc(c.nome)}</span><b>${scrivi(r[campo][c.id])}</b></div>`).join('') +
+      `<div class="tot"><span>Totale</span><b>${scrivi(r[campo + 'Tot'])}</b></div>` +
+      (ui.grafico === 'euro' ? `<div class="muto"><span>Ore</span><b>${h(r.oreTot)} h</b></div>` : `<div class="muto"><span>Valore</span><b>${eur(r.valoreTot)}</b></div>`);
+    fumetto.hidden = false;
+    const cx = mg.si + banda * i + banda / 2, mezza = fumetto.offsetWidth / 2;
+    fumetto.style.left = Math.min(W - mezza, Math.max(mezza, cx)) + 'px';
+    fumetto.style.top = Math.max(fumetto.offsetHeight + 4, y(r[campo + 'Tot']) - 12) + 'px';
+    el.classList.add('puntato'); $$('.colonna', el).forEach(x => x.classList.toggle('qui', x === g));
+  };
+  const nascondi = () => { fumetto.hidden = true; el.classList.remove('puntato'); };
+  $$('.colonna', el).forEach(g => {
+    g.addEventListener('pointerenter', () => mostra(g)); g.addEventListener('focus', () => mostra(g));
+    g.addEventListener('pointerleave', nascondi); g.addEventListener('blur', nascondi);
+    g.addEventListener('click', () => { ui.f = { ...ui.f, periodo: 'mese', mese: serie[Number(g.dataset.i)].mese, committente: '', progetto: '', testo: '' }; vai('attivita'); });
+  });
+}
+let larghezzaVista = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === larghezzaVista) return;
+  larghezzaVista = innerWidth; clearTimeout(disegnaGrafico.t); disegnaGrafico.t = setTimeout(disegnaGrafico, 120);
+});
+
+/* ---------- attività ---------- */
+function intervalloFiltro() {
+  const f = ui.f;
+  if (f.periodo === 'mese') return { dal: f.mese + '-01', al: M.fineMese(f.mese) };
+  if (f.periodo === 'anno') return { dal: f.anno + '-01-01', al: f.anno + '-12-31' };
+  if (f.periodo === 'date') return { dal: f.dal || undefined, al: f.al || undefined };
+  return {};
+}
+const elencoFiltrato = () => M.voci(stato, { ...intervalloFiltro(), committente: ui.f.committente, progetto: ui.f.progetto, testo: ui.f.testo });
+const dataPerFile = k => `${Number(k.slice(8))} ${M.MESI[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
+function titoloFiltro() {
+  const f = ui.f, chi = f.progetto ? M.etichettaProgetto(prog(f.progetto)) : f.committente ? comm(f.committente)?.nome : '';
+  const quando = f.periodo === 'mese' ? M.nomeMese(f.mese) : f.periodo === 'anno' ? f.anno
+    : f.periodo === 'date' && (f.dal || f.al) ? [f.dal && 'dal ' + dataPerFile(f.dal), f.al && 'al ' + dataPerFile(f.al)].filter(Boolean).join(' ') : '';
+  return ['Ore', chi, quando].filter(Boolean).join(' ');
+}
+
+function attivita() {
+  const f = ui.f, cc = M.committenti(stato);
+  const seg = (gruppo, valore, nome, extra = '') => `<button data-az="filtro" data-campo="${gruppo}" data-v="${valore}" class="${f[gruppo] === valore ? 'su' : ''}">${extra}${nome}</button>`;
+  const opzioni = M.progettiDi(stato, f.committente || null).filter(p => p.ultima || p.attivo)
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'it'));
+  return `<div class="testa"><div><p class="sopra">Tutto quello che hai registrato</p><h1>Attività</h1></div>
+      <div class="azioni nascondi-tel"><button class="btn primario grande" data-az="nuova">${ic('piu')}Registra ore</button></div></div>
+  <div class="filtri">
+    <div class="segmenti">${seg('periodo', 'mese', 'Mese')}${seg('periodo', 'anno', 'Anno')}${seg('periodo', 'tutto', 'Tutto')}${seg('periodo', 'date', 'Date')}</div>
+    ${f.periodo === 'mese' || f.periodo === 'anno' ? `<div class="passo"><button data-az="periodo-passo" data-n="-1" aria-label="Precedente">${ic('sx')}</button>
+      <span>${f.periodo === 'mese' ? M.nomeMese(f.mese) : f.anno}</span><button data-az="periodo-passo" data-n="1" aria-label="Successivo">${ic('dx')}</button></div>` : ''}
+    ${f.periodo === 'date' ? `<input type="date" class="ingresso" data-filtro="dal" value="${f.dal}" aria-label="Dal"><input type="date" class="ingresso" data-filtro="al" value="${f.al}" aria-label="Al">` : ''}
+    <div class="segmenti">${seg('committente', '', 'Tutti')}${cc.map(c => seg('committente', c.id, esc(c.nome), pallino(c.id))).join('')}</div>
+    <select class="ingresso" data-filtro="progetto" aria-label="Progetto"><option value="">Tutti i progetti</option>
+      ${opzioni.map(p => `<option value="${p.id}" ${f.progetto === p.id ? 'selected' : ''}>${esc(M.etichettaProgetto(p))}</option>`).join('')}</select>
+    <input type="search" class="ingresso cerca" data-filtro="testo" value="${esc(f.testo)}" placeholder="Cerca in attività e note…" aria-label="Cerca">
+  </div>
+  <div id="risultati">${risultati()}</div>`;
+}
+
+function risultati() {
+  const elenco = elencoFiltrato(), tot = M.totali(stato, elenco);
+  const perProgetto = Object.entries(tot.progetti).sort((a, b) => b[1].ore - a[1].ore || b[1].valore - a[1].valore);
+  const giorni = [];
+  for (const v of elenco) { if (giorni.at(-1)?.data !== v.data) giorni.push({ data: v.data, voci: [] }); giorni.at(-1).voci.push(v); }
+  const lista = giorni.map(g => `<section class="giorno"><header><span>${M.dataLunga(g.data, g.data.slice(0, 4) !== M.oggi().slice(0, 4))}</span>
+      <span class="num">${h(M.arrotonda(g.voci.reduce((s, v) => s + (v.ore || 0), 0)))} h</span></header>
+      <div class="scheda lista" style="padding:6px 18px">${g.voci.map(rigaVoceGiorno).join('')}</div></section>`).join('');
+  return `<section class="scheda">
+      <div class="somma"><div class="voce-s"><span>Ore</span><div class="grande num">${h(tot.ore)}<small>h</small></div></div>
+        ${pref.conImporti ? `<div class="voce-s"><span>Valore</span><b class="num">${eur(tot.valore)}</b></div>` : ''}
+        <div class="voce-s"><span>Attività</span><b class="num">${tot.voci}</b></div><div class="voce-s"><span>Giorni</span><b class="num">${tot.giorni}</b></div>
+        <div style="flex:1"></div>
+        <div class="azioni"><button class="btn" data-az="copia-tabella" ${elenco.length ? '' : 'disabled'} title="Copia la tabella: si incolla in Excel o in una mail">${ic('copia')}Copia tabella</button>
+          <button class="btn" data-az="copia-riepilogo" ${elenco.length ? '' : 'disabled'} title="Copia un riepilogo a parole">${ic('testo')}Riepilogo</button>
+          <button class="btn primario" data-az="excel" ${elenco.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></div>
+      <div class="riga" style="margin-top:16px;justify-content:space-between;align-items:flex-start;gap:16px">
+        <div class="chips">${perProgetto.map(([id, t]) => `<button class="chip ${classeC(prog(id)?.committente)} ${ui.f.progetto === id ? 'su' : ''}" data-az="filtra-progetto-qui" data-id="${id}">${pallino(prog(id)?.committente)}${esc(M.etichettaProgetto(prog(id)))} <b class="num">${t.ore ? h(t.ore) + ' h' : eur(t.valore)}</b></button>`).join('')}</div>
+        <label class="spunta piccolo tenue" style="white-space:nowrap"><button type="button" class="interruttore" role="switch" aria-checked="${pref.conImporti}" data-az="importi"></button>Importi</label></div>
+    </section>
+    ${lista || `<div class="scheda vuoto" style="margin-top:16px"><b>Nessuna attività</b>Cambia periodo o filtri, oppure registra delle ore.</div>`}`;
+}
+function rigaVoceGiorno(v) {
+  const p = prog(v.progetto), val = M.valoreVoce(stato, v);
+  return `<button class="voce" data-az="apri-voce" data-id="${v.id}">${pallino(p?.committente)}
+    <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span>
+    <span class="testo">${v.formazione ? '<span class="etichetta-f">Formazione</span>' : ''}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
+    <span class="destra"><b class="num">${v.ore ? h(v.ore) + ' h' : eur(val)}</b>${pref.conImporti && val && v.ore ? `<small class="num">${eur(val)}</small>` : ''}</span></button>`;
+}
+
+function esporta(come) {
+  const elenco = elencoFiltrato(), titolo = titoloFiltro();
+  const conMinuti = elenco.length > 0 && elenco.every(v => comm(prog(v.progetto)?.committente)?.conMinuti);
+  const tab = M.tabellaAttivita(stato, elenco, { conImporti: pref.conImporti, conMinuti });
+  if (come === 'tabella') return copia(M.tabellaInTesto(tab), 'Tabella copiata');
+  if (come === 'riepilogo') return copia(M.riepilogoInTesto(stato, elenco, titolo, { conImporti: pref.conImporti }), 'Riepilogo copiato');
+  const tot = M.totali(stato, elenco);
+  const riepilogo = {
+    nome: 'Riepilogo', intestazioni: ['Cliente', 'Ore', ...(pref.conImporti ? ['Importo €'] : [])], tipi: ['testo', 'ore', ...(pref.conImporti ? ['euro'] : [])],
+    righe: Object.entries(tot.progetti).sort((a, b) => b[1].ore - a[1].ore).map(([id, t]) => [M.etichettaProgetto(prog(id)), t.ore, ...(pref.conImporti ? [t.valore] : [])]),
+  };
+  scarica(creaXlsx([{ nome: 'Attività', ...tab }, riepilogo]), titolo.replace(/[\\/:*?"<>|]/g, ' ') + '.xlsx');
+  avvisa('Excel scaricato: ' + titolo);
+}
+
+/* ---------- progetti ---------- */
+function progetti() {
+  const cc = M.committenti(stato);
+  if (!cc.length) return benvenuto();
+  if (!comm(ui.tabProgetti) || comm(ui.tabProgetti).vuoto) ui.tabProgetti = (comm(pref.committente) && !comm(pref.committente).vuoto ? pref.committente : cc[0].id);
+  const c = comm(ui.tabProgetti), tutti = M.progettiDi(stato, c.id), mostrati = tutti.filter(p => !ui.soloAttivi || p.attivo);
+  const ordinati = [...mostrati].sort((a, b) => b.attivo - a.attivo || b.ultima.localeCompare(a.ultima) || a.nome.localeCompare(b.nome, 'it'));
+  const riga = p => {
+    const k = M.contiProgetto(stato, p);
+    const tipo = p.tipo === 'fisso' ? `Prezzo fisso ${eur(p.importo || 0)}` : `A ore · ${eur(M.tariffaDi(stato, p))}/h`;
+    const stato2 = p.tipo === 'fisso' ? `<span class="stato nudo ${STATI_FISSO[k.pagamento][0]}">${STATI_FISSO[k.pagamento][1]}</span>` : '';
+    return `<div class="prog ${p.attivo ? '' : 'spento'} ${classeC(p.committente)}">
+      <button class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="attiva" data-id="${p.id}" aria-label="${p.attivo ? 'Disattiva' : 'Attiva'} ${esc(p.nome)}"></button>
+      <button class="corpo" data-az="apri-progetto" data-id="${p.id}"><b>${esc(p.nome)}${p.dettaglio ? ` <span class="muto" style="font-weight:450">· ${esc(p.dettaglio)}</span>` : ''}</b>
+        <span class="piccolo tenue">${tipo}${p.monteOre ? ` · pacchetto ${h(p.monteOre)} h` : ''} ${stato2}</span></button>
+      <div class="numeri"><b class="num">${h(k.ore)} h</b> <span class="piccolo muto">${k.ultima ? '· ' + M.dataVicina(k.ultima).toLowerCase() : '· mai usato'}</span></div>
+      <button class="btn piccolo nascondi-tel" data-az="apri-progetto" data-id="${p.id}">Modifica</button></div>`;
+  };
+  return `<div class="testa"><div><p class="sopra">Scegli cosa compare quando registri le ore</p><h1>Progetti</h1></div></div>
+  <div class="filtri"><div class="segmenti">${cc.map(x => `<button data-az="tab-progetti" data-id="${x.id}" class="${x.id === c.id ? 'su' : ''}">${pallino(x.id)}${esc(x.nome)}</button>`).join('')}</div>
+    <div class="segmenti"><button data-az="solo-attivi" data-v="1" class="${ui.soloAttivi ? 'su' : ''}">Attivi <span class="muto num">${tutti.filter(p => p.attivo).length}</span></button>
+      <button data-az="solo-attivi" data-v="" class="${ui.soloAttivi ? '' : 'su'}">Tutti <span class="muto num">${tutti.length}</span></button></div></div>
+  <section class="scheda ${classeC(c.id)}">
+    <form class="aggiungi" id="fNuovoProgetto"><input class="ingresso" id="nuovoProgetto" placeholder="Nuovo cliente o progetto per ${esc(c.nome)}…" autocomplete="off" enterkeyhint="done">
+      <button class="btn primario" type="submit">${ic('piu')}<span class="nascondi-tel">Aggiungi</span></button></form>
+    <div>${ordinati.map(riga).join('') || `<div class="vuoto"><b>Nessun progetto ${ui.soloAttivi ? 'attivo' : ''}</b>Scrivi il nome qui sopra e premi Invio.</div>`}</div>
+  </section>`;
+}
+
+/* ---------- economia ---------- */
+const STATI_MESE = { vuoto: ['', '—'], chiuso: ['', 'Chiuso'], corso: ['corso', 'In corso'], daFatturare: ['serio', 'Da fatturare'],
+  parziale: ['attesa', 'Fatturato in parte'], fatturato: ['attesa', 'Da incassare'], pagato: ['bene', 'Pagato'] };
+function economia() {
+  const cc = M.committenti(stato);
+  if (!cc.length) return benvenuto();
+  const e = M.economia(stato, ui.anno), t = e.totale, meseOggi = M.meseDi(M.oggi());
+  const tessera = (nome, valore, sotto = '') => `<div class="scheda tessera"><span class="nome">${nome}</span><span class="valore num">${valore}</span><span class="sotto">${sotto}</span></div>`;
+  const diviso = campo => cc.filter(c => e.committenti[c.id][campo]).map(c => `<span>${pallino(c.id)}${eur(e.committenti[c.id][campo])}</span>`).join('');
+  const colonne = [['Ore', 'ore', h], ['Maturato', 'maturato', eur], ['Fatturato', 'imponibile', eur], ['IVA', 'iva', eur], ['Bollo', 'bollo', eur],
+    ['Totale fatture', 'totale', eur], ['Incassato', 'incassato', eur], ['Da incassare', 'daIncassare', eur], ['Da fatturare', 'daFatturare', eur]];
+  const rigaConto = (nome, k, cl = '') => `<tr class="${cl}"><td>${nome}</td>${colonne.map(([, campo, f]) => `<td class="${k[campo] ? '' : 'zero'}">${f(k[campo])}</td>`).join('')}</tr>`;
+  const mesi = e.mesi.filter(r => r.mese <= meseOggi || cc.some(c => r.committenti[c.id].stato !== 'vuoto')).reverse();
+  const cellaMese = (r, c) => {
+    const x = r.committenti[c.id], [cl, nome] = STATI_MESE[x.stato];
+    const daFare = ['daFatturare', 'parziale', 'corso'].includes(x.stato) && x.maturato > x.fatturato;
+    return `<td class="${x.maturato ? '' : 'zero'}">${x.maturato ? eur(x.maturato) : '—'}<div class="piccolo muto">${x.ore ? h(x.ore) + ' h' : '&nbsp;'}</div></td>
+      <td style="text-align:left;padding-left:12px">${x.stato === 'vuoto' ? '' : `<span class="stato nudo ${cl}">${nome}</span>`}
+        ${daFare ? `<div><button class="btn piccolo" style="margin-top:4px" data-az="fattura-mese" data-c="${c.id}" data-mese="${r.mese}">Fattura</button></div>` : ''}</td>`;
+  };
+  const fissi = M.prezziFissi(stato), elencoFatture = M.fatture(stato, { anno: ui.anno });
+  const rigaFattura = f => `<div class="voce cliccabile" data-az="apri-fattura" data-id="${f.id}" role="button" tabindex="0">${pallino(f.committente)}
+    <span><span class="titolo">${f.numero ? 'N. ' + esc(f.numero) + ' · ' : ''}${M.dataBreve(f.data)} <span class="muto" style="font-weight:450">· ${esc(comm(f.committente)?.nome || '')}</span></span>
+      <span class="testo">${esc(f.descr || (f.mese ? 'Attività di ' + M.nomeMese(f.mese) : ''))}</span>
+      <button class="stato ${f.pagata ? 'bene' : 'attesa'}" data-az="paga" data-id="${f.id}" style="margin-top:6px" title="Tocca per cambiare">${f.pagata ? 'Pagata' + (f.dataPagamento ? ' il ' + M.dataBreve(f.dataPagamento) : '') : 'Da incassare'}</button></span>
+    <span class="destra"><b class="num">${eur(M.totaleFattura(f))}</b><small class="num">imponibile ${eur(f.imponibile)}</small></span></div>`;
+  return `<div class="testa"><div><p class="sopra">Quanto hai maturato, fatturato e incassato</p><h1>Economia</h1></div>
+      <div class="azioni"><div class="passo"><button data-az="anno-passo" data-n="-1" aria-label="Anno precedente">${ic('sx')}</button><span style="min-width:60px">${ui.anno}</span>
+        <button data-az="anno-passo" data-n="1" aria-label="Anno successivo">${ic('dx')}</button></div>
+        <button class="btn primario grande" data-az="nuova-fattura">${ic('piu')}Fattura</button></div></div>
+  <div class="pila entra">
+    <div class="griglia g3">
+      ${tessera('Maturato', eur(t.maturato), `<span>${h(t.ore)} ore</span>` + diviso('maturato'))}
+      ${tessera('Fatturato', eur(t.imponibile), `<span>${t.fatture} ${t.fatture === 1 ? 'fattura' : 'fatture'}</span>` + diviso('imponibile'))}
+      ${tessera('IVA e bollo', eur(t.iva + t.bollo), `<span>IVA ${eur(t.iva)}</span><span>bollo ${eur(t.bollo)}</span>`)}
+      ${tessera('Incassato', eur(t.incassato), diviso('incassato'))}
+      ${tessera('Da incassare', eur(t.daIncassare), diviso('daIncassare') || '<span>Niente in sospeso</span>')}
+      ${tessera('Da fatturare', eur(t.daFatturare), diviso('daFatturare') || '<span>Tutto fatturato</span>')}
+    </div>
+    <section class="scheda"><header><h2>Per committente</h2></header><div class="scorri"><table class="tab-dati">
+      <thead><tr><th></th>${colonne.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead>
+      <tbody>${cc.map(c => rigaConto(pallino(c.id) + esc(c.nome), e.committenti[c.id])).join('')}${rigaConto('Totale', t, 'totale')}</tbody></table></div>
+      <p class="piccolo muto" style="margin-top:12px">Maturato = ore per tariffa, più gli importi a corpo. Fatturato, IVA e bollo vengono dalle fatture registrate qui sotto.</p></section>
+    <section class="scheda"><header><h2>Mese per mese</h2></header><div class="scorri"><table class="tab-dati">
+      <thead><tr><th>Mese</th>${cc.map(c => `<th>${pallino(c.id)} ${esc(c.nome)}</th><th></th>`).join('')}</tr></thead>
+      <tbody>${mesi.map(r => `<tr><td style="text-transform:capitalize;vertical-align:top">${M.nomeMese(r.mese, false)}</td>${cc.map(c => cellaMese(r, c)).join('')}</tr>`).join('') || `<tr><td colspan="9" class="zero">Nessun dato per il ${ui.anno}</td></tr>`}</tbody></table></div></section>
+    <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><button class="btn piccolo" data-az="nuovo-fisso">${ic('piu')}Nuovo</button></header>
+      <div class="griglia g2">${fissi.map(schedaFisso).join('') || '<div class="vuoto">Nessun lavoro a prezzo fisso</div>'}</div></section>
+    <section class="scheda"><header><h2>Fatture del ${ui.anno}</h2><button class="btn piccolo" data-az="nuova-fattura">${ic('piu')}Nuova</button></header>
+      <div class="lista">${elencoFatture.map(rigaFattura).join('') || `<div class="vuoto"><b>Nessuna fattura registrata</b>Aggiungile da qui, oppure dal tasto «Fattura» accanto a un mese: l'importo arriva già compilato.</div>`}</div></section>
+  </div>`;
+}
+
+/* ---------- impostazioni ---------- */
+function impostazioni() {
+  const cc = M.committenti(stato), tokenTimbro = (leggiJson('timbro.github') || {}).token;
+  return `<div class="testa"><div><p class="sopra">Committenti, tariffe e sincronizzazione</p><h1>Impostazioni</h1></div></div>
+  <div class="pila" style="max-width:760px">
+    <section class="scheda"><header><h2>Committenti</h2><button class="btn piccolo" data-az="nuovo-committente">${ic('piu')}Nuovo</button></header>
+      <div class="lista">${cc.map(c => `<button class="voce" data-az="apri-committente" data-id="${c.id}">${pallino(c.id)}
+        <span><span class="titolo">${esc(c.nome)}</span><span class="testo">${eur(c.tariffa)}/h${c.tariffaFormazione ? ` · formazione ${eur(c.tariffaFormazione)}/h` : ''} · ${c.iva ? 'IVA ' + h(c.iva) + '%' : 'senza IVA'}${c.bollo ? ` · bollo ${eur(c.bollo)}` : ''}</span></span>
+        <span class="destra"><span class="btn piccolo">Modifica</span></span></button>`).join('') || '<div class="vuoto">Nessun committente</div>'}</div></section>
+    <section class="scheda"><header><h2>Sincronizzazione</h2><span class="stato ${collegato() ? 'bene' : ''}">${collegato() ? 'Collegato' : 'Solo su questo dispositivo'}</span></header>
+      <p class="tenue" style="margin-bottom:14px">I dati stanno in un repository privato del tuo GitHub: così li ritrovi uguali su computer, iPad e iPhone. Il token resta solo su questo dispositivo.</p>
+      <form id="fGit" class="pila" style="gap:12px"><div class="due"><label class="campo"><span>Utente GitHub</span><input id="gUtente" value="${esc(git.utente)}" autocomplete="off" autocapitalize="off"></label>
+        <label class="campo"><span>Repository dei dati</span><input id="gRepo" value="${esc(git.repo)}" autocomplete="off" autocapitalize="off"></label></div>
+        <label class="campo"><span>Token</span><input id="gToken" type="password" autocomplete="off" placeholder="${git.token ? '•••••• salvato su questo dispositivo' : 'github_pat_…'}"></label>
+        <div class="azioni"><button class="btn primario" type="submit">${collegato() ? 'Aggiorna collegamento' : 'Collega'}</button>
+          ${!collegato() && tokenTimbro ? '<button class="btn" type="button" data-az="token-timbro">Usa il token di Timbro</button>' : ''}
+          ${collegato() ? '<button class="btn" type="button" data-az="sincronizza">Sincronizza ora</button><button class="btn pericolo" type="button" data-az="scollega">Scollega</button>' : ''}</div>
+        <p class="piccolo" id="esitoGit" role="status"></p>
+        <p class="piccolo muto">Il token si crea su <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub ↗</a>: «Fine-grained», solo il repository <b>${esc(git.repo)}</b>, permesso «Contents: Read and write».</p></form></section>
+    <section class="scheda"><header><h2>Aspetto</h2></header>
+      <div class="segmenti">${[['auto', 'Automatico'], ['chiaro', 'Chiaro'], ['scuro', 'Scuro']].map(([v, n]) => `<button data-az="tema" data-v="${v}" class="${pref.tema === v ? 'su' : ''}">${n}</button>`).join('')}</div>
+      <label class="spunta" style="display:flex;margin-top:16px"><button type="button" class="interruttore" role="switch" aria-checked="${pref.animazioni !== false}" data-az="animazioni"></button>Animazioni</label></section>
+    <section class="scheda"><header><h2>Copia dei dati</h2></header>
+      <p class="tenue" style="margin-bottom:14px">Una copia completa in un file, da tenere da parte o da ricaricare su un altro dispositivo.</p>
+      <div class="azioni"><button class="btn" data-az="scarica-copia">${ic('giu')}Scarica una copia</button>
+        <label class="btn" style="cursor:pointer">Carica una copia<input type="file" id="caricaCopia" accept="application/json,.json" hidden></label></div></section>
+    <p class="piccolo muto" style="padding:0 6px">Parcella ${VERSIONE_APP} · ${M.lista(stato.voci).length} attività, ${M.lista(stato.progetti).length} progetti ·
+      <button data-az="aggiorna-app" style="text-decoration:underline">Cerca una versione nuova</button></p>
+  </div>`;
+}
+
+/* ---------- fogli (finestre) ---------- */
+let alChiudere = null;
+function apriFoglio(html, dopo) {
+  $('#strato').innerHTML = (SOLO ? '' : '<div class="velo" data-az="chiudi"></div>') + html;
+  alChiudere = dopo || null;
+  document.documentElement.style.overflow = SOLO ? '' : 'hidden';
+}
+function chiudiFoglio() {
+  if (SOLO) return;
+  $('#strato').innerHTML = ''; bozza = null; document.documentElement.style.overflow = '';
+  alChiudere?.(); alChiudere = null;
+}
+const foglioAperto = () => !!$('#strato .foglio');
+const testaFoglio = titolo => `<header><h2>${titolo}</h2><button type="button" class="btn tondo" data-az="chiudi" aria-label="Chiudi">${ic('x')}</button></header>`;
+const campo = (id, nome, valore = '', extra = '') => `<label class="campo"><span>${nome}</span><input id="${id}" value="${esc(valore ?? '')}" autocomplete="off" ${extra}></label>`;
+const numero = v => v == null || v === '' ? '' : String(v).replace('.', ',');
+
+/* --- registra ore / modifica attività --- */
+function apriVoce(dati = {}) {
+  const esistente = dati.id ? stato.voci[dati.id] : null, cc = M.committenti(stato);
+  if (!cc.length) { avvisa('Prima crea un committente'); return vai('impostazioni'); }
+  const p = prog(esistente?.progetto || dati.progetto);
+  const preferito = comm(pref.committente) && !comm(pref.committente).vuoto ? pref.committente : cc[0].id;
+  bozza = {
+    id: esistente?.id || null, data: esistente?.data || dati.data || M.oggi(),
+    committente: p?.committente || dati.committente || preferito, progetto: p?.id || null,
+    formazione: !!esistente?.formazione, nuovoProgetto: false,
+  };
+  apriFoglio(`<form class="foglio" id="fVoce" novalidate>
+    <header><h2>${bozza.id ? 'Modifica attività' : 'Registra ore'}</h2>${SOLO ? '<a class="btn piccolo chiaro" href="./" target="_blank" rel="noopener">Apri Parcella ↗</a>'
+      : `<button type="button" class="btn tondo" data-az="chiudi" aria-label="Chiudi">${ic('x')}</button>`}</header>
+    <div class="corpo-f">
+      <div><div class="etichetta" id="vQuando" style="margin-bottom:6px"></div>
+        <div class="quando"><button type="button" class="btn tondo" data-az="v-giorno" data-n="-1" aria-label="Giorno prima">${ic('sx')}</button>
+          <label class="campo"><input type="date" id="vData" value="${bozza.data}" aria-label="Data"></label>
+          <button type="button" class="btn tondo" data-az="v-giorno" data-n="1" aria-label="Giorno dopo">${ic('dx')}</button>
+          <button type="button" class="btn" data-az="v-oggi">Oggi</button></div></div>
+      <div class="segmenti larghi" id="vComm" role="radiogroup" aria-label="Committente"></div>
+      <div><div class="etichetta" style="margin-bottom:8px">Progetto</div><div class="chips" id="vProgetti"></div></div>
+      <div><div class="etichetta" style="margin-bottom:8px">Ore</div>
+        <div class="ore-riga"><button type="button" class="btn tondo" data-az="v-ore" data-n="-0.5" aria-label="Mezz'ora in meno">−</button>
+          <input class="ingresso" id="vOre" inputmode="decimal" placeholder="0,5" autocomplete="off" enterkeyhint="next" value="${esistente?.ore ? h(esistente.ore) : ''}" aria-label="Ore">
+          <button type="button" class="btn tondo" data-az="v-ore" data-n="0.5" aria-label="Mezz'ora in più">+</button></div>
+        <div class="sotto-ore" style="margin-top:10px"><div class="chips">${[0.5, 1, 2, 4, 8].map(n => `<button type="button" class="chip" data-az="v-ore-fisse" data-n="${n}">${h(n)}</button>`).join('')}</div>
+          <span class="anteprima num" id="vAnteprima"></span></div></div>
+      <div class="pila" style="gap:8px"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(esistente?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
+        <div class="suggeriti" id="vSuggeriti"></div></div>
+      <label class="campo"><span>Note</span><textarea id="vNote" rows="2" placeholder="Facoltative">${esc(esistente?.note || '')}</textarea></label>
+      <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
+        <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${bozza.formazione}" data-az="v-formazione" id="vFormazione"></button>Formazione</label>
+        <label class="campo" style="max-width:190px"><input id="vImporto" inputmode="decimal" placeholder="Importo a corpo €" value="${numero(esistente?.importo)}" autocomplete="off" aria-label="Importo a corpo in euro"></label></div>
+      ${SOLO ? '<div id="vDelGiorno"></div>' : ''}
+    </div>
+    <footer>${bozza.id ? `<button type="button" class="btn pericolo" data-az="v-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
+      ${bozza.id || SOLO ? '' : '<button type="button" class="btn" data-az="v-salva-nuova">Salva e nuova</button>'}
+      <button class="btn primario grande" type="submit">Salva</button></footer></form>`);
+  aggiornaFoglioVoce();
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) (bozza.progetto ? $('#vOre') : null)?.focus();
+}
+
+function aggiornaFoglioVoce() {
+  if (!bozza || !$('#fVoce')) return;
+  const cc = M.committenti(stato);
+  $('#vQuando').textContent = (bozza.data === M.oggi() ? 'Oggi · ' : bozza.data === M.spostaGiorni(M.oggi(), -1) ? 'Ieri · ' : '') + M.dataLunga(bozza.data, true);
+  $('#vComm').innerHTML = cc.map(c => `<button type="button" role="radio" aria-checked="${c.id === bozza.committente}" class="${c.id === bozza.committente ? 'su' : ''}" data-az="v-comm" data-id="${c.id}">${pallino(c.id)}${esc(c.nome)}</button>`).join('');
+  const lista = M.progettiDi(stato, bozza.committente, { soloAttivi: true });
+  const scelto = prog(bozza.progetto);
+  if (scelto && !lista.some(p => p.id === scelto.id) && scelto.committente === bozza.committente) lista.unshift(scelto);   // una voce vecchia su un progetto ormai spento
+  $('#vProgetti').className = 'chips ' + classeC(bozza.committente);
+  $('#vProgetti').innerHTML = lista.map(p => `<button type="button" class="chip ${p.id === bozza.progetto ? 'su' : ''}" data-az="v-progetto" data-id="${p.id}">${esc(M.etichettaProgetto(p))}</button>`).join('') +
+    (bozza.nuovoProgetto ? `<input class="ingresso" id="vNuovoProgetto" placeholder="Nome del nuovo progetto, poi Invio" style="flex:1 1 220px;padding:8px 13px;border-radius:999px" enterkeyhint="done">`
+      : `<button type="button" class="chip tratto" data-az="v-nuovo-progetto">${ic('piu')}Nuovo</button>`);
+  if (bozza.nuovoProgetto) $('#vNuovoProgetto').focus();
+  aggiornaAnteprima(); aggiornaSuggeriti();
+  if (SOLO) {
+    const delGiorno = M.voci(stato, { dal: bozza.data, al: bozza.data });
+    $('#vDelGiorno').innerHTML = delGiorno.length ? `<div class="etichetta" style="margin:6px 0 4px">Già registrate ${bozza.data === M.oggi() ? 'oggi' : 'il ' + M.dataBreve(bozza.data)} · ${h(M.totali(stato, delGiorno).ore)} h</div>
+      <div class="lista">${delGiorno.map(rigaVoce).join('')}</div>` : '';
+  }
+}
+function aggiornaAnteprima() {
+  const el = $('#vAnteprima'); if (!el) return;
+  const testo = $('#vOre').value.trim(), ore = M.leggiOre(testo), p = prog(bozza.progetto), importo = M.leggiEuro($('#vImporto').value);
+  $('#vOre').parentElement.classList.toggle('errore', !!testo && ore == null);
+  if (testo && ore == null) { el.textContent = 'Non capisco: scrivi ad esempio 0,5 oppure 1:30'; return; }
+  const pezzi = [];
+  if (ore) pezzi.push(ore < 1 || ore % 1 ? `${M.oreInMinuti(ore)} minuti` : `${h(ore)} ${ore === 1 ? 'ora' : 'ore'}`);
+  if (importo != null) pezzi.push(`a corpo ${eur(importo)}`);
+  else if (ore && p) pezzi.push(p.tipo === 'fisso' ? 'prezzo fisso' : `${eur(M.arrotonda(ore * M.tariffaDi(stato, p, bozza.formazione)))} a ${eur(M.tariffaDi(stato, p, bozza.formazione))}/h`);
+  el.textContent = pezzi.join(' · ');
+}
+function aggiornaSuggeriti() {
+  const el = $('#vSuggeriti'); if (!el) return;
+  const attuale = $('#vDescr').value.trim();
+  el.innerHTML = bozza.progetto ? M.descrizioniUsate(stato, bozza.progetto, 5).filter(d => d !== attuale)
+    .map(d => `<button type="button" class="chip" data-az="v-suggerito" title="${esc(d)}">${esc(d.length > 42 ? d.slice(0, 40) + '…' : d)}</button>`).join('') : '';
+  $$('[data-az="v-suggerito"]', el).forEach((b, i) => { b.dataset.testo = M.descrizioniUsate(stato, bozza.progetto, 5).filter(d => d !== attuale)[i]; });
+}
+
+function salvaVoce(ancora = false) {
+  const testoOre = $('#vOre').value.trim(), ore = M.leggiOre(testoOre), importo = M.leggiEuro($('#vImporto').value);
+  const data = $('#vData').value;
+  if (!M.dataValida(data)) return avvisa('Controlla la data');
+  if (!prog(bozza.progetto)) { $('#vProgetti').animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 240 }); return avvisa('Scegli il progetto'); }
+  if (testoOre && ore == null) { $('#vOre').focus(); return avvisa('Ore non valide: scrivi ad esempio 0,5'); }
+  if (!ore && importo == null) { $('#vOre').focus(); return avvisa('Scrivi le ore, ad esempio 0,5'); }
+  const v = { id: bozza.id || M.nuovoId('v'), data, progetto: bozza.progetto, ore: ore || 0, formazione: bozza.formazione,
+    importo, descr: $('#vDescr').value.trim(), note: $('#vNote').value.trim() };
+  salva('voci', v);
+  pref.committente = bozza.committente; salvaPref();
+  const p = prog(v.progetto);
+  avvisa(`Salvato · ${p.nome} · ${v.ore ? h(v.ore) + ' h' : eur(importo)}`);
+  if (SOLO || ancora) apriVoce({ data, committente: bozza.committente, progetto: ancora ? v.progetto : null });
+  else chiudiFoglio();
+  if (!SOLO) disegna();
+}
+function eliminaVoce() {
+  const v = stato.voci[bozza.id]; if (!v) return;
+  cancella('voci', v.id); chiudiFoglio();
+  if (SOLO) apriVoce({ data: v.data }); else disegna();
+  avvisa('Attività eliminata', { nome: 'Annulla', fai: () => { salva('voci', v); SOLO ? aggiornaFoglioVoce() : disegna(); } });
+}
+
+/* --- progetto --- */
+let trancheBozza = [];
+const htmlTranche = () => trancheBozza.map((t, i) => `<div class="tranche" data-i="${i}">
+    <input class="ingresso" data-t="importo" inputmode="decimal" placeholder="Importo €" value="${numero(t.importo)}" aria-label="Importo della tranche">
+    <input class="ingresso" data-t="data" type="date" value="${t.data || ''}" aria-label="Data della tranche">
+    <button type="button" class="chip ${t.pagata ? 'su c-acqua' : ''}" data-az="tranche-pagata" data-i="${i}">${t.pagata ? 'Pagata' : 'Da pagare'}</button>
+    <button type="button" class="btn tondo pericolo" data-az="tranche-via" data-i="${i}" aria-label="Togli la tranche">${ic('x')}</button></div>`).join('');
+function leggiTranche() {
+  $$('#pTranche .tranche').forEach(r => {
+    const t = trancheBozza[Number(r.dataset.i)];
+    t.importo = M.leggiEuro($('[data-t="importo"]', r).value); t.data = $('[data-t="data"]', r).value || null;
+  });
+}
+function apriProgetto(id, nuovo = {}) {
+  const p = id ? prog(id) : M.nuovoProgetto(nuovo.committente || ui.tabProgetti || M.committenti(stato)[0]?.id, '', nuovo);
+  if (!p) return;
+  const k = id ? M.contiProgetto(stato, p) : null, cc = M.committenti(stato), c = comm(p.committente);
+  trancheBozza = (p.tranche || []).map(t => ({ ...t }));
+  apriFoglio(`<form class="foglio" id="fProgetto" data-id="${id || ''}" data-tipo="${p.tipo}" novalidate>${testaFoglio(id ? 'Modifica progetto' : 'Nuovo progetto')}
+    <div class="corpo-f">
+      ${campo('pNome', 'Cliente o progetto', p.nome, 'placeholder="Es. Rossi Srl"')}
+      ${campo('pDettaglio', 'Dettaglio (facoltativo)', p.dettaglio, 'placeholder="Es. Portale agenti, offerta n. 12"')}
+      <label class="campo"><span>Committente</span><select id="pCommittente">${cc.map(x => `<option value="${x.id}" ${x.id === p.committente ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>
+      <div class="segmenti larghi" id="pTipo"><button type="button" data-az="p-tipo" data-v="ore" class="${p.tipo === 'ore' ? 'su' : ''}">A ore</button>
+        <button type="button" data-az="p-tipo" data-v="fisso" class="${p.tipo === 'fisso' ? 'su' : ''}">Prezzo fisso</button></div>
+      <div class="due" data-solo="ore">${campo('pTariffa', 'Tariffa €/h', numero(p.tariffa), `inputmode="decimal" placeholder="${numero(c?.tariffa ?? '')} (del committente)"`)}
+        ${campo('pTariffaF', 'Formazione €/h', numero(p.tariffaFormazione), `inputmode="decimal" placeholder="${numero(c?.tariffaFormazione ?? c?.tariffa ?? '')}"`)}</div>
+      <div class="pila" data-solo="fisso" style="gap:12px">${campo('pImporto', 'Importo pattuito €', numero(p.importo), 'inputmode="decimal" placeholder="Es. 3.500"')}
+        <div><div class="riga" style="justify-content:space-between;margin-bottom:8px"><span class="etichetta">Tranche e pagamenti</span>
+          <button type="button" class="btn piccolo" data-az="tranche-piu">${ic('piu')}Aggiungi</button></div>
+          <div class="pila" id="pTranche" style="gap:8px">${htmlTranche()}</div>
+          ${k?.importo ? `<p class="piccolo muto" style="margin-top:8px">Incassati ${eur(k.incassato)} di ${eur(k.importo)}${k.residuo ? ` · mancano ${eur(k.residuo)}` : ''}${k.resaOraria ? ` · ${h(k.ore)} ore lavorate, ${eur(k.resaOraria)}/h` : ''}</p>` : ''}</div>
+        <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.finito}" data-az="commuta" id="pFinito"></button>Lavoro finito</label></div>
+      <div class="due">${campo('pMonte', 'Pacchetto di ore (facoltativo)', numero(p.monteOre), 'inputmode="decimal" placeholder="Es. 20"')}
+        <label class="campo"><span>Contate dal</span><input type="date" id="pMonteDal" value="${p.monteDal || ''}"></label></div>
+      <label class="campo"><span>Note</span><textarea id="pNote" rows="2">${esc(p.note || '')}</textarea></label>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="commuta" id="pAttivo"></button>Attivo: compare quando registri le ore</label>
+    </div>
+    <footer>${id ? `<button type="button" class="btn pericolo" data-az="p-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
+      <button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
+  mostraTipoProgetto();
+  if (!id && matchMedia('(hover: hover)').matches) $('#pNome').focus();
+}
+function mostraTipoProgetto() {
+  const tipo = $('#fProgetto').dataset.tipo;
+  $$('#fProgetto [data-solo]').forEach(el => { el.hidden = el.dataset.solo !== tipo; });
+  $$('#pTipo button').forEach(b => b.classList.toggle('su', b.dataset.v === tipo));
+}
+function salvaProgetto() {
+  const f = $('#fProgetto'), id = f.dataset.id, nome = $('#pNome').value.trim();
+  if (!nome) { $('#pNome').focus(); return avvisa('Scrivi il nome'); }
+  leggiTranche();
+  const base = id ? prog(id) : M.nuovoProgetto($('#pCommittente').value, nome);
+  const p = { ...base, nome, dettaglio: $('#pDettaglio').value.trim(), committente: $('#pCommittente').value, tipo: f.dataset.tipo,
+    tariffa: M.leggiEuro($('#pTariffa').value), tariffaFormazione: M.leggiEuro($('#pTariffaF').value), importo: M.leggiEuro($('#pImporto').value),
+    tranche: trancheBozza.filter(t => t.importo).map(t => ({ id: t.id || M.nuovoId('t'), importo: t.importo, data: t.data || null, pagata: !!t.pagata, nota: t.nota || '' })),
+    finito: $('#pFinito').getAttribute('aria-checked') === 'true', monteOre: M.leggiEuro($('#pMonte').value), monteDal: $('#pMonteDal').value || null,
+    note: $('#pNote').value.trim(), attivo: $('#pAttivo').getAttribute('aria-checked') === 'true' };
+  salva('progetti', p); ui.tabProgetti = p.committente;
+  chiudiFoglio(); disegna(); avvisa(id ? 'Progetto aggiornato' : 'Progetto creato');
+}
+function eliminaProgetto() {
+  const id = $('#fProgetto').dataset.id, p = prog(id), quante = M.voci(stato, { progetto: id }).length;
+  if (quante) return avvisa(`Ha ${quante} attività registrate: disattivalo invece di eliminarlo`);
+  cancella('progetti', id); chiudiFoglio(); disegna();
+  avvisa('Progetto eliminato', { nome: 'Annulla', fai: () => { salva('progetti', p); disegna(); } });
+}
+
+/* --- fattura --- */
+function apriFattura(id, nuova = {}) {
+  const cc = M.committenti(stato);
+  if (!cc.length) return;
+  const esistente = id ? stato.fatture[id] : null;
+  const f = esistente || { committente: nuova.committente || cc[0].id, numero: '', data: M.oggi(), descr: nuova.descr || '', imponibile: nuova.imponibile ?? null,
+    mese: nuova.mese || '', progetto: '', pagata: false, dataPagamento: null, note: '', ...(nuova.imponibile != null ? M.calcolaFattura(comm(nuova.committente || cc[0].id), nuova.imponibile) : { iva: null, bollo: null }) };
+  const fissi = M.lista(stato.progetti).filter(p => p.tipo === 'fisso');
+  apriFoglio(`<form class="foglio" id="fFattura" data-id="${id || ''}" data-c="${f.committente}" data-auto="${esistente ? '' : '1'}" novalidate>${testaFoglio(id ? 'Modifica fattura' : 'Nuova fattura')}
+    <div class="corpo-f">
+      <div class="segmenti larghi" id="fComm">${cc.map(c => `<button type="button" data-az="f-comm" data-id="${c.id}" class="${c.id === f.committente ? 'su' : ''}">${pallino(c.id)}${esc(c.nome)}</button>`).join('')}</div>
+      <div class="due">${campo('fNumero', 'Numero', f.numero, 'placeholder="Es. 12"')}<label class="campo"><span>Data</span><input type="date" id="fData" value="${f.data || ''}"></label></div>
+      ${campo('fDescr', 'Descrizione', f.descr, 'placeholder="Es. Attività di novembre 2026"')}
+      ${campo('fImponibile', 'Compenso (imponibile) €', numero(f.imponibile), 'inputmode="decimal" placeholder="0"')}
+      <div class="due">${campo('fIva', 'IVA €', numero(f.iva), 'inputmode="decimal" placeholder="0"')}${campo('fBollo', 'Bollo €', numero(f.bollo), 'inputmode="decimal" placeholder="0"')}</div>
+      <div class="totale-f"><span class="tenue">Totale fattura</span><b class="num" id="fTotale"></b></div>
+      <div class="due"><label class="campo"><span>Mese di competenza</span><input type="month" id="fMese" value="${f.mese || ''}"></label>
+        <label class="campo"><span>Lavoro a prezzo fisso</span><select id="fProgettoSel"><option value="">Nessuno</option>${fissi.map(p => `<option value="${p.id}" ${p.id === f.progetto ? 'selected' : ''}>${esc(M.etichettaProgetto(p))}</option>`).join('')}</select></label></div>
+      <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap"><label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!f.pagata}" data-az="commuta" id="fPagata"></button>Pagata</label>
+        <label class="campo" style="max-width:190px"><input type="date" id="fDataPag" value="${f.dataPagamento || ''}" aria-label="Data del pagamento"></label></div>
+      <label class="campo"><span>Note</span><textarea id="fNote" rows="2">${esc(f.note || '')}</textarea></label>
+    </div>
+    <footer>${id ? `<button type="button" class="btn pericolo" data-az="f-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
+      <button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
+  ricalcolaFattura(false);
+}
+/* IVA e bollo seguono il compenso finché non li tocchi a mano. */
+function ricalcolaFattura(daImponibile = true) {
+  const f = $('#fFattura'); if (!f) return;
+  if (daImponibile && f.dataset.auto) {
+    const k = M.calcolaFattura(comm(f.dataset.c), M.leggiEuro($('#fImponibile').value) || 0);
+    $('#fIva').value = k.iva ? numero(k.iva) : ''; $('#fBollo').value = k.bollo ? numero(k.bollo) : '';
+  }
+  $('#fTotale').textContent = eur((M.leggiEuro($('#fImponibile').value) || 0) + (M.leggiEuro($('#fIva').value) || 0) + (M.leggiEuro($('#fBollo').value) || 0));
+}
+function salvaFattura() {
+  const f = $('#fFattura'), id = f.dataset.id, imponibile = M.leggiEuro($('#fImponibile').value);
+  if (!imponibile) { $('#fImponibile').focus(); return avvisa('Scrivi il compenso'); }
+  if (!M.dataValida($('#fData').value)) { $('#fData').focus(); return avvisa('Controlla la data'); }
+  const pagata = $('#fPagata').getAttribute('aria-checked') === 'true';
+  salva('fatture', { ...(id ? stato.fatture[id] : {}), id: id || M.nuovoId('f'), committente: f.dataset.c, numero: $('#fNumero').value.trim(), data: $('#fData').value,
+    descr: $('#fDescr').value.trim(), imponibile, iva: M.leggiEuro($('#fIva').value) || 0, bollo: M.leggiEuro($('#fBollo').value) || 0, mese: $('#fMese').value || null,
+    progetto: $('#fProgettoSel').value || null, pagata, dataPagamento: pagata ? ($('#fDataPag').value || M.oggi()) : null, note: $('#fNote').value.trim() });
+  chiudiFoglio(); disegna(); avvisa(id ? 'Fattura aggiornata' : 'Fattura registrata');
+}
+
+/* --- committente --- */
+function apriCommittente(id) {
+  const c = id ? comm(id) : M.nuovoCommittente(stato, '');
+  apriFoglio(`<form class="foglio" id="fCommittente" data-id="${id || ''}" data-colore="${c.colore}" novalidate>${testaFoglio(id ? 'Modifica committente' : 'Nuovo committente')}
+    <div class="corpo-f">
+      ${campo('cNome', 'Nome', c.nome, 'placeholder="Per chi lavori"')}
+      <div><div class="etichetta" style="margin-bottom:8px">Colore</div><div class="chips" id="cColori">${M.COLORI.map(x => `<button type="button" class="chip c-${x} ${x === c.colore ? 'su' : ''}" data-az="c-colore" data-v="${x}"><i class="pallino"></i>${x}</button>`).join('')}</div></div>
+      <div class="due">${campo('cTariffa', 'Tariffa €/h', numero(c.tariffa), 'inputmode="decimal"')}${campo('cTariffaF', 'Formazione €/h', numero(c.tariffaFormazione), 'inputmode="decimal" placeholder="Come la tariffa"')}</div>
+      <div class="due">${campo('cIva', 'IVA %', numero(c.iva), 'inputmode="decimal" placeholder="0"')}${campo('cBollo', 'Bollo per fattura €', numero(c.bollo), 'inputmode="decimal" placeholder="0"')}</div>
+      <label class="campo"><span>Conta il «da fatturare» a partire da</span><input type="month" id="cContiDal" value="${c.contiDal || ''}"></label>
+      <p class="piccolo muto" style="margin-top:-8px">I mesi precedenti risultano chiusi, senza dover registrare le vecchie fatture.</p>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!c.conMinuti}" data-az="commuta" id="cMinuti"></button>Nelle esportazioni aggiungi anche i minuti</label>
+    </div>
+    <footer><span class="spazio"></span><button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
+  if (!id && matchMedia('(hover: hover)').matches) $('#cNome').focus();
+}
+function salvaCommittente() {
+  const f = $('#fCommittente'), id = f.dataset.id, nome = $('#cNome').value.trim();
+  if (!nome) { $('#cNome').focus(); return avvisa('Scrivi il nome'); }
+  const c = { ...(id ? comm(id) : M.nuovoCommittente(stato, nome)), nome, colore: f.dataset.colore, tariffa: M.leggiEuro($('#cTariffa').value) || 0,
+    tariffaFormazione: M.leggiEuro($('#cTariffaF').value), iva: M.leggiEuro($('#cIva').value) || 0, bollo: M.leggiEuro($('#cBollo').value) || 0,
+    contiDal: $('#cContiDal').value || null, conMinuti: $('#cMinuti').getAttribute('aria-checked') === 'true' };
+  salva('committenti', c); chiudiFoglio(); disegna(); avvisa(id ? 'Committente aggiornato' : 'Committente creato');
+}
+
+/* ---------- sincronizzazione con GitHub ---------- */
+const SYNC = {
+  locale: ['', 'Non collegato'], corso: ['giallo corso', 'Salvo…'], ok: ['verde', 'Salvato'], offline: ['giallo', 'Offline, salvo dopo'],
+  token: ['rosso', 'Token non valido'], permessi: ['rosso', 'Repository non raggiungibile'], errore: ['rosso', 'Errore di salvataggio'],
+};
+let statoSync = 'corso', inCorso = false, ancoraSync = false, timerSync;
+const collegato = () => !!(git.utente && git.repo && git.token);
+function disegnaSync() {
+  const [classe, testo] = SYNC[collegato() ? statoSync : 'locale'];
+  $$('[data-sync]').forEach(el => { el.className = 'sync ' + classe; el.querySelector('span').textContent = testo; el.title = testo; });
+}
+function impostaSync(s) { statoSync = s; disegnaSync(); }
+function pianificaSincro(ms = 600) { clearTimeout(timerSync); timerSync = setTimeout(sincronizza, ms); }
+function messaggioCommit(chiavi) {
+  const nomi = { voci: ['attività', 'attività'], progetti: ['progetto', 'progetti'], fatture: ['fattura', 'fatture'], committenti: ['committente', 'committenti'] };
+  if (chiavi.length === 1 && chiavi[0].startsWith('voci/')) {
+    const v = stato.voci[chiavi[0].slice(5)];
+    if (M.esiste(v)) return `${M.dataBreve(v.data).slice(0, 5)} ${prog(v.progetto)?.nome || ''}: ${h(v.ore)} h`;
+  }
+  const conta = {};
+  for (const k of chiavi) { const r = k.split('/')[0]; conta[r] = (conta[r] || 0) + 1; }
+  return Object.entries(conta).map(([r, n]) => `${n} ${nomi[r]?.[n === 1 ? 0 : 1] || r}`).join(', ') || 'allineamento dei dati';
+}
+async function sincronizza() {
+  if (!collegato()) { impostaSync('locale'); return; }
+  if (inCorso) { ancoraSync = true; return; }
+  inCorso = true; impostaSync('corso');
+  const inviati = [...modificati];
+  try {
+    const unito = await allinea(stato, creaSincro(git), messaggioCommit(inviati));
+    const nuovo = M.unisci(stato, unito);            // le modifiche fatte durante l'attesa restano
+    if (M.canonico(nuovo) !== M.canonico(stato)) { stato = nuovo; salvaStato(); if (!foglioAperto() || SOLO) disegna(); }
+    inviati.forEach(k => modificati.delete(k)); salvaMod();
+    impostaSync('ok');
+  } catch (e) {
+    console.warn('Parcella, sincronizzazione:', e);
+    impostaSync(!(e instanceof ErroreGit) ? 'offline' : e.stato === 401 ? 'token' : (e.stato === 403 || e.stato === 404) ? 'permessi' : 'errore');
+  } finally {
+    inCorso = false;
+    if (ancoraSync) { ancoraSync = false; pianificaSincro(0); }
+  }
+}
+async function collega(prova) {
+  const esito = (testo, ok) => { const el = $('#esitoGit'); if (el) { el.textContent = testo; el.style.color = ok === false ? 'var(--critico)' : ok ? 'var(--bene-testo)' : ''; } };
+  if (!prova.token) return esito('Incolla prima il token.', false);
+  esito('Controllo l\'accesso…');
+  try {
+    const r = await creaSincro(prova).verifica();
+    git = prova; salvaGit();
+    await sincronizza(); disegna();
+    esito(r.privato ? `✓ Collegato a ${r.nome}` : `✓ Collegato a ${r.nome}, ma attenzione: il repository è pubblico!`, r.privato);
+  } catch (e) { esito('✗ ' + (e instanceof ErroreGit ? e.message : 'GitHub non raggiungibile: controlla la rete.'), false); }
+}
+
+function applicaTema() {
+  const scuro = pref.tema === 'scuro' || (pref.tema === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.tema = scuro ? 'scuro' : 'chiaro';
+  $('meta[name="theme-color"]').content = scuro ? '#0d0d0d' : '#f3f2ee';
+  document.documentElement.classList.toggle('fermo', pref.animazioni === false);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applicaTema);
+
+/* ---------- eventi ---------- */
+const commuta = b => { const su = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', su); return su; };
+const AZIONI = {
+  nuova: b => apriVoce({ data: b.dataset.data }),
+  chiudi: () => chiudiFoglio(),
+  'apri-voce': b => apriVoce({ id: b.dataset.id }),
+  'apri-progetto': b => apriProgetto(b.dataset.id),
+  'apri-fattura': b => apriFattura(b.dataset.id),
+  'apri-committente': b => apriCommittente(b.dataset.id),
+  'nuovo-committente': () => apriCommittente(),
+  'nuova-fattura': () => apriFattura(),
+  'nuovo-fisso': () => apriProgetto(null, { tipo: 'fisso' }),
+  grafico: b => { ui.grafico = b.dataset.v; disegna(); },
+  tabella: () => { ui.tabella = !ui.tabella; disegna(); },
+  'filtra-progetto': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: prog(b.dataset.id).committente, progetto: b.dataset.id, testo: '' }; vai('attivita'); },
+  'filtra-progetto-qui': b => { ui.f.progetto = ui.f.progetto === b.dataset.id ? '' : b.dataset.id; disegna(); },
+  filtro: b => { ui.f[b.dataset.campo] = b.dataset.v; if (b.dataset.campo === 'committente') ui.f.progetto = ''; disegna(); },
+  'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
+  'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },
+  importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
+  'copia-tabella': () => esporta('tabella'), 'copia-riepilogo': () => esporta('riepilogo'), excel: () => esporta('excel'),
+  'tab-progetti': b => { ui.tabProgetti = b.dataset.id; disegna(); },
+  'solo-attivi': b => { ui.soloAttivi = !!b.dataset.v; disegna(); },
+  attiva: b => { const p = prog(b.dataset.id); salva('progetti', { ...p, attivo: !p.attivo }); disegna(); avvisa(p.attivo ? `${p.nome} disattivato` : `${p.nome} attivato`); },
+  'fattura-mese': b => {
+    const x = M.economia(stato, b.dataset.mese.slice(0, 4)).mesi[Number(b.dataset.mese.slice(5)) - 1].committenti[b.dataset.c];
+    apriFattura(null, { committente: b.dataset.c, mese: b.dataset.mese, imponibile: M.arrotonda(x.maturato - x.fatturato), descr: 'Attività di ' + M.nomeMese(b.dataset.mese) });
+  },
+  paga: b => { const f = stato.fatture[b.dataset.id]; salva('fatture', { ...f, pagata: !f.pagata, dataPagamento: f.pagata ? null : M.oggi() }); disegna(); avvisa(f.pagata ? 'Segnata da incassare' : 'Segnata come pagata'); },
+  tema: b => { pref.tema = b.dataset.v; salvaPref(); applicaTema(); disegna(); },
+  animazioni: () => { pref.animazioni = pref.animazioni === false; salvaPref(); applicaTema(); disegna(); },
+  sincronizza: async () => { await sincronizza(); avvisa(SYNC[statoSync][1]); },
+  scollega: () => { if (!confirm('Scollegare questo dispositivo? I dati restano qui e su GitHub, ma smettono di sincronizzarsi.')) return; git = { ...git, token: '' }; salvaGit(); disegna(); },
+  'token-timbro': () => collega({ utente: $('#gUtente').value.trim(), repo: $('#gRepo').value.trim(), token: (leggiJson('timbro.github') || {}).token }),
+  'scarica-copia': () => scarica(new Blob([M.serializza(stato)], { type: 'application/json' }), `Copia di Parcella ${dataPerFile(M.oggi())}.json`),
+  'aggiorna-app': async () => {
+    avvisa('Cerco una versione nuova…');
+    try { const reg = await navigator.serviceWorker?.getRegistration?.(); await reg?.update(); } catch { /* offline */ }
+    setTimeout(() => location.reload(), 900);
+  },
+  commuta: b => commuta(b),
+  /* foglio voce */
+  'v-giorno': b => { bozza.data = M.spostaGiorni($('#vData').value || bozza.data, Number(b.dataset.n)); $('#vData').value = bozza.data; aggiornaFoglioVoce(); },
+  'v-oggi': () => { bozza.data = M.oggi(); $('#vData').value = bozza.data; aggiornaFoglioVoce(); },
+  'v-comm': b => { if (bozza.committente !== b.dataset.id) { bozza.committente = b.dataset.id; bozza.progetto = null; bozza.nuovoProgetto = false; } aggiornaFoglioVoce(); },
+  'v-progetto': b => { bozza.progetto = b.dataset.id; bozza.nuovoProgetto = false; aggiornaFoglioVoce(); if (!$('#vOre').value) $('#vOre').focus(); },
+  'v-nuovo-progetto': () => { bozza.nuovoProgetto = true; aggiornaFoglioVoce(); },
+  'v-ore': b => { const n = Math.max(0, (M.leggiOre($('#vOre').value) || 0) + Number(b.dataset.n)); $('#vOre').value = n ? h(n) : ''; aggiornaAnteprima(); },
+  'v-ore-fisse': b => { $('#vOre').value = h(Number(b.dataset.n)); aggiornaAnteprima(); if (!$('#vDescr').value && matchMedia('(hover: hover)').matches) $('#vDescr').focus(); },
+  'v-formazione': b => { bozza.formazione = commuta(b); aggiornaAnteprima(); },
+  'v-suggerito': b => { $('#vDescr').value = b.dataset.testo; aggiornaSuggeriti(); },
+  'v-salva-nuova': () => salvaVoce(true),
+  'v-elimina': () => eliminaVoce(),
+  /* foglio progetto */
+  'p-tipo': b => { $('#fProgetto').dataset.tipo = b.dataset.v; mostraTipoProgetto(); },
+  'p-elimina': () => eliminaProgetto(),
+  'tranche-piu': () => { leggiTranche(); const resto = Math.max(0, (M.leggiEuro($('#pImporto').value) || 0) - trancheBozza.reduce((s, t) => s + (t.importo || 0), 0)); trancheBozza.push({ importo: resto || null, data: null, pagata: false }); $('#pTranche').innerHTML = htmlTranche(); },
+  'tranche-via': b => { leggiTranche(); trancheBozza.splice(Number(b.dataset.i), 1); $('#pTranche').innerHTML = htmlTranche(); },
+  'tranche-pagata': b => { leggiTranche(); const t = trancheBozza[Number(b.dataset.i)]; t.pagata = !t.pagata; if (t.pagata && !t.data) t.data = M.oggi(); $('#pTranche').innerHTML = htmlTranche(); },
+  /* foglio fattura e committente */
+  'f-comm': b => { const f = $('#fFattura'); f.dataset.c = b.dataset.id; $$('#fComm button').forEach(x => x.classList.toggle('su', x === b)); ricalcolaFattura(); },
+  'f-elimina': () => { const id = $('#fFattura').dataset.id, f = stato.fatture[id]; cancella('fatture', id); chiudiFoglio(); disegna(); avvisa('Fattura eliminata', { nome: 'Annulla', fai: () => { salva('fatture', f); disegna(); } }); },
+  'c-colore': b => { $('#fCommittente').dataset.colore = b.dataset.v; $$('#cColori .chip').forEach(x => x.classList.toggle('su', x === b)); },
+};
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-az],[data-vai]');
+  if (!b || b.disabled) return;
+  if (b.dataset.az) { if (b.tagName !== 'LABEL') e.preventDefault(); return void AZIONI[b.dataset.az]?.(b); }
+  if (foglioAperto()) chiudiFoglio();
+  vai(b.dataset.vai);
+});
+
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const id = e.target.id;
+  if (id === 'fVoce') {
+    if (bozza?.nuovoProgetto && document.activeElement?.id === 'vNuovoProgetto') return creaProgettoAlVolo();
+    return salvaVoce();
+  }
+  if (id === 'fProgetto') return salvaProgetto();
+  if (id === 'fFattura') return salvaFattura();
+  if (id === 'fCommittente') return salvaCommittente();
+  if (id === 'fGit') return collega({ utente: $('#gUtente').value.trim(), repo: $('#gRepo').value.trim(), token: $('#gToken').value.trim() || git.token });
+  if (id === 'fNuovoProgetto') {
+    const nome = $('#nuovoProgetto').value.trim(); if (!nome) return;
+    const p = M.nuovoProgetto(ui.tabProgetti, nome); salva('progetti', p); disegna(); $('#nuovoProgetto')?.focus();
+    avvisa(`${nome} creato`, { nome: 'Dettagli', fai: () => apriProgetto(p.id) });
+  }
+});
+function creaProgettoAlVolo() {
+  const nome = $('#vNuovoProgetto').value.trim();
+  if (!nome) { bozza.nuovoProgetto = false; return aggiornaFoglioVoce(); }
+  const p = M.nuovoProgetto(bozza.committente, nome); salva('progetti', p);
+  bozza.progetto = p.id; bozza.nuovoProgetto = false; aggiornaFoglioVoce(); $('#vOre').focus();
+}
+
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.filtro === 'testo') { ui.f.testo = t.value; $('#risultati').innerHTML = risultati(); return; }
+  if (t.id === 'vOre' || t.id === 'vImporto') return aggiornaAnteprima();
+  if (t.id === 'fImponibile') return ricalcolaFattura(true);
+  if (t.id === 'fIva' || t.id === 'fBollo') { $('#fFattura').dataset.auto = ''; return ricalcolaFattura(false); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.filtro && t.dataset.filtro !== 'testo') { ui.f[t.dataset.filtro] = t.value; return disegna(); }
+  if (t.id === 'vData' && M.dataValida(t.value)) { bozza.data = t.value; return aggiornaFoglioVoce(); }
+  if (t.id === 'vDescr') return aggiornaSuggeriti();
+  if (t.id === 'vOre') { const ore = M.leggiOre(t.value); if (ore) t.value = h(ore); return; }
+  if (t.id === 'caricaCopia' && t.files[0]) {
+    t.files[0].text().then(testo => {
+      const letto = M.normalizza(JSON.parse(testo));
+      const quante = M.lista(letto.voci).length;
+      if (!confirm(`Il file contiene ${quante} attività. Le unisco a quelle che hai già?`)) return;
+      stato = M.unisci(stato, letto);
+      dopoModifica(M.RACCOLTE.flatMap(r => Object.keys(letto[r]).map(k => `${r}/${k}`)));
+      disegna(); avvisa('Copia caricata');
+    }).catch(() => avvisa('Il file non è una copia di Parcella'));
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && foglioAperto()) { e.preventDefault(); return bozza?.nuovoProgetto ? (bozza.nuovoProgetto = false, aggiornaFoglioVoce()) : chiudiFoglio(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && foglioAperto()) { e.preventDefault(); return $('#strato form').requestSubmit(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('div[data-az]')) { e.preventDefault(); return e.target.click(); }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.matches?.('input, textarea, select') || foglioAperto() || SOLO) return;
+  if (e.key.toLowerCase() === 'n') { e.preventDefault(); return apriVoce(); }
+  if (e.key === '/') { e.preventDefault(); if (vista !== 'attivita') vai('attivita', false); return $('.cerca')?.focus(); }
+  const n = Number(e.key);
+  if (n >= 1 && n <= VISTE.length) vai(VISTE[n - 1][0]);
+});
+
+addEventListener('popstate', () => { if (foglioAperto()) chiudiFoglio(); vista = (location.hash.slice(1) || 'home'); if (!VISTE.some(x => x[0] === vista)) vista = 'home'; disegna(); scrollTo(0, 0); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pianificaSincro(0); });
+addEventListener('online', () => pianificaSincro(0));
+
+/* ---------- avvio ---------- */
+applicaTema();
+if (SOLO) {
+  document.title = 'Registra ore · Parcella';
+  if (M.committenti(stato).length) apriVoce();
+  else $('#contenuto').innerHTML = benvenuto().replace('data-vai="impostazioni"', 'data-az="apri-app"');
+  AZIONI['apri-app'] = () => { location.href = './#impostazioni'; };
+} else {
+  disegnaGuscio();
+  vista = VISTE.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+  history.replaceState({ vista }, '');
+  disegna();
+}
+sincronizza().then(() => { if (SOLO && !bozza && M.committenti(stato).length) { $('#contenuto').innerHTML = ''; apriVoce(); } });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

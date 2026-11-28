@@ -1,0 +1,410 @@
+/* Parcella — logica pura, senza DOM.
+   Date come stringhe AAAA-MM-GG in ora locale, mesi come AAAA-MM.
+
+   Stato:
+     committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, ordine, t} }
+     progetti    { id: {id, committente, nome, dettaglio, tipo: 'ore'|'fisso', tariffa, tariffaFormazione,
+                        importo, monteOre, monteDal, attivo, finito, tranche: [{id, importo, data, pagata, nota}],
+                        note, t} }
+     voci        { id: {id, data, progetto, ore, formazione, importo, descr, note, t} }
+     fatture     { id: {id, committente, numero, data, descr, imponibile, iva, bollo, mese, progetto,
+                        pagata, dataPagamento, note, t} }
+   Un elemento cancellato resta come lapide {vuoto: true, t}, così la cancellazione arriva
+   anche agli altri dispositivi. Tra due copie dello stesso elemento vince quella con t più recente. */
+
+export const RACCOLTE = ['committenti', 'progetti', 'voci', 'fatture'];
+export const COLORI = ['blu', 'arancio', 'acqua', 'giallo', 'magenta', 'viola'];
+export const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto',
+  'settembre', 'ottobre', 'novembre', 'dicembre'];
+export const GIORNI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+
+/* ---------- date ---------- */
+const due = n => String(n).padStart(2, '0');
+export const aChiave = d => `${d.getFullYear()}-${due(d.getMonth() + 1)}-${due(d.getDate())}`;
+export const daChiave = k => { const [a, m, g] = k.split('-').map(Number); return new Date(a, m - 1, g || 1); };
+export const oggi = () => aChiave(new Date());
+export const spostaGiorni = (k, n) => { const d = daChiave(k); d.setDate(d.getDate() + n); return aChiave(d); };
+export const meseDi = k => k.slice(0, 7);
+export const spostaMesi = (m, n) => { const d = daChiave(m + '-01'); d.setMonth(d.getMonth() + n); return aChiave(d).slice(0, 7); };
+export const fineMese = m => { const d = daChiave(m + '-01'); d.setMonth(d.getMonth() + 1); d.setDate(0); return aChiave(d); };
+export const nomeMese = (m, conAnno = true) => MESI[Number(m.slice(5, 7)) - 1] + (conAnno ? ' ' + m.slice(0, 4) : '');
+export const lunedi = k => { const d = daChiave(k); return spostaGiorni(k, -((d.getDay() + 6) % 7)); };
+export const dataValida = k => /^\d{4}-\d{2}-\d{2}$/.test(k || '') && aChiave(daChiave(k)) === k;
+/* 28/11/2026 */
+export const dataBreve = k => k ? `${k.slice(8, 10)}/${k.slice(5, 7)}/${k.slice(0, 4)}` : '';
+/* sabato 28 novembre */
+export const dataLunga = (k, conAnno = false) => {
+  const d = daChiave(k);
+  return `${GIORNI[d.getDay()]} ${d.getDate()} ${MESI[d.getMonth()]}${conAnno ? ' ' + d.getFullYear() : ''}`;
+};
+/* Oggi / Ieri / sab 28 nov */
+export const dataVicina = (k, rif = oggi()) => {
+  if (k === rif) return 'Oggi';
+  if (k === spostaGiorni(rif, -1)) return 'Ieri';
+  const d = daChiave(k);
+  return `${GIORNI[d.getDay()].slice(0, 3)} ${d.getDate()} ${MESI[d.getMonth()].slice(0, 3)}` +
+    (k.slice(0, 4) !== rif.slice(0, 4) ? ' ' + k.slice(0, 4) : '');
+};
+
+/* ---------- numeri ---------- */
+const arrotonda = (n, c = 2) => Math.round((n + Number.EPSILON) * 10 ** c) / 10 ** c;
+export { arrotonda };
+
+/* Legge le ore come le scrive una persona: 0,5 · 0.5 · ,5 · 1:30 · 1h30 · 90m · 90 min · 2h.
+   Restituisce le ore in decimale, o null se il testo non è una durata. */
+export function leggiOre(testo) {
+  if (typeof testo === 'number') return Number.isFinite(testo) && testo > 0 ? arrotonda(testo) : null;
+  const s = String(testo ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!s) return null;
+  let m;
+  if ((m = s.match(/^(\d{1,2}):(\d{2})$/)) || (m = s.match(/^(\d{1,2})h(\d{1,2})(?:m|min)?$/))) {
+    const minuti = Number(m[2]);
+    if (minuti > 59) return null;
+    const ore = Number(m[1]) + minuti / 60;
+    return ore > 0 ? arrotonda(ore) : null;
+  }
+  if ((m = s.match(/^(\d+)(?:m|min|minuti|')$/))) return Number(m[1]) > 0 ? arrotonda(Number(m[1]) / 60) : null;
+  if ((m = s.match(/^(\d*[.,]?\d+|\d+[.,])(?:h|ore|ora)?$/))) {
+    const n = Number(m[1].replace(',', '.'));
+    return Number.isFinite(n) && n > 0 && n <= 24 ? arrotonda(n) : null;
+  }
+  return null;
+}
+/* Importi: 1.250,50 · 1250.5 · 1250,5 · € 80 */
+export function leggiEuro(testo) {
+  if (typeof testo === 'number') return Number.isFinite(testo) ? arrotonda(testo) : null;
+  let s = String(testo ?? '').trim().replace(/[€\s]/g, '');
+  if (!s) return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) ? arrotonda(n) : null;
+}
+const migliaia = s => s.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+/* 0,5 · 1 · 1,25 · 1.240,5 */
+export function scriviOre(n) {
+  const [i, d] = String(arrotonda(n || 0)).split('.');
+  return migliaia(i) + (d ? ',' + d : '');
+}
+/* 1.250 € · 122,50 € (i centesimi solo se servono) */
+export function scriviEuro(n, conSimbolo = true) {
+  const v = arrotonda(n || 0), neg = v < 0;
+  const [i, d] = Math.abs(v).toFixed(2).split('.');
+  return (neg ? '−' : '') + migliaia(i) + (d === '00' ? '' : ',' + d) + (conSimbolo ? ' €' : '');
+}
+export const oreInMinuti = ore => Math.round((ore || 0) * 60);
+
+/* ---------- stato ---------- */
+export const statoVuoto = () => ({ v: 1, committenti: {}, progetti: {}, voci: {}, fatture: {} });
+export const esiste = x => !!x && !x.vuoto;
+export const lista = raccolta => Object.values(raccolta || {}).filter(esiste);
+
+export function nuovoId(prefisso = '') {
+  const caso = Math.random().toString(36).slice(2, 8);
+  return prefisso + Date.now().toString(36) + caso;
+}
+
+export function unisci(a, b) {
+  const out = statoVuoto();
+  for (const r of RACCOLTE) {
+    const ra = a?.[r] || {}, rb = b?.[r] || {};
+    for (const k of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
+      const x = ra[k], y = rb[k];
+      out[r][k] = !x ? y : !y ? x : ((y.t || 0) > (x.t || 0) ? y : x);
+    }
+  }
+  return out;
+}
+export const normalizza = s => unisci(s, null);
+
+/* JSON con le chiavi in ordine: serve a confrontare due stati. */
+export function canonico(v) {
+  if (Array.isArray(v)) return '[' + v.map(canonico).join(',') + ']';
+  if (v && typeof v === 'object') {
+    return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined)
+      .map(k => JSON.stringify(k) + ':' + canonico(v[k])).join(',') + '}';
+  }
+  return JSON.stringify(v);
+}
+
+/* Il file su GitHub: un elemento per riga, così lo storico dei commit si legge bene. */
+export function serializza(s) {
+  const blocco = r => {
+    const righe = Object.keys(s[r] || {}).sort().map(k => `    ${JSON.stringify(k)}: ${canonico(s[r][k])}`).join(',\n');
+    return `  ${JSON.stringify(r)}: {${righe ? '\n' + righe + '\n  ' : ''}}`;
+  };
+  return `{\n  "v": ${s.v || 1},\n${RACCOLTE.map(blocco).join(',\n')}\n}\n`;
+}
+
+/* Scrive (o cancella) un elemento e restituisce il nuovo stato. */
+export function metti(stato, raccolta, elemento, t = Date.now()) {
+  return { ...stato, [raccolta]: { ...stato[raccolta], [elemento.id]: { ...elemento, t } } };
+}
+export function togli(stato, raccolta, id, t = Date.now()) {
+  return { ...stato, [raccolta]: { ...stato[raccolta], [id]: { vuoto: true, t } } };
+}
+
+/* ---------- committenti e progetti ---------- */
+export const committenti = stato => lista(stato.committenti)
+  .sort((a, b) => (a.ordine ?? 99) - (b.ordine ?? 99) || a.nome.localeCompare(b.nome, 'it'));
+
+export function nuovoCommittente(stato, nome, extra = {}) {
+  const usati = new Set(committenti(stato).map(c => c.colore));
+  return {
+    id: nuovoId('c'), nome: nome.trim(), colore: COLORI.find(c => !usati.has(c)) || COLORI[0],
+    tariffa: 25, tariffaFormazione: null, iva: 0, bollo: 0, contiDal: null,
+    ordine: committenti(stato).length, ...extra,
+  };
+}
+export const nuovoProgetto = (committente, nome, extra = {}) => ({
+  id: nuovoId('p'), committente, nome: nome.trim(), dettaglio: '', tipo: 'ore', tariffa: null, tariffaFormazione: null,
+  importo: null, monteOre: null, monteDal: null, attivo: true, finito: false, tranche: [], note: '', ...extra,
+});
+
+export const etichettaProgetto = p => p ? (p.dettaglio ? `${p.nome} · ${p.dettaglio}` : p.nome) : '—';
+
+/* Tariffa oraria di una voce: quella del progetto se c'è, altrimenti quella del committente.
+   La formazione ha la sua tariffa; se manca vale quella normale. */
+export function tariffaDi(stato, progetto, formazione = false) {
+  const c = stato.committenti[progetto?.committente] || {};
+  const base = progetto?.tariffa ?? c.tariffa ?? 0;
+  if (!formazione) return base;
+  return progetto?.tariffaFormazione ?? (progetto?.tariffa != null ? progetto.tariffa : (c.tariffaFormazione ?? base));
+}
+
+/* Quanto vale una voce: l'importo a corpo se indicato; zero se il progetto è a prezzo fisso
+   (lì si incassa l'importo pattuito, non le ore); altrimenti ore per tariffa. */
+export function valoreVoce(stato, v) {
+  if (v.importo != null) return v.importo;
+  const p = stato.progetti[v.progetto];
+  if (!esiste(p) || p.tipo === 'fisso') return 0;
+  return arrotonda((v.ore || 0) * tariffaDi(stato, p, v.formazione));
+}
+
+/* ---------- voci ---------- */
+/* Le voci dalla più recente; filtro: {committente, progetto, dal, al, testo}. */
+export function voci(stato, f = {}) {
+  const cerca = (f.testo || '').trim().toLowerCase();
+  return lista(stato.voci).filter(v => {
+    const p = stato.progetti[v.progetto];
+    if (f.committente && p?.committente !== f.committente) return false;
+    if (f.progetto && v.progetto !== f.progetto) return false;
+    if (f.dal && v.data < f.dal) return false;
+    if (f.al && v.data > f.al) return false;
+    if (cerca && !`${v.descr || ''} ${v.note || ''} ${p?.nome || ''} ${p?.dettaglio || ''}`.toLowerCase().includes(cerca)) return false;
+    return true;
+  }).sort((a, b) => b.data.localeCompare(a.data) || (b.t || 0) - (a.t || 0));
+}
+
+/* Totali di un elenco di voci: complessivi, per committente e per progetto. */
+export function totali(stato, elenco) {
+  const out = { ore: 0, valore: 0, voci: elenco.length, giorni: new Set(), committenti: {}, progetti: {} };
+  for (const v of elenco) {
+    const p = stato.progetti[v.progetto], val = valoreVoce(stato, v), c = p?.committente || '?';
+    out.ore += v.ore || 0; out.valore += val; out.giorni.add(v.data);
+    const tc = out.committenti[c] ||= { ore: 0, valore: 0, voci: 0 };
+    tc.ore += v.ore || 0; tc.valore += val; tc.voci++;
+    const tp = out.progetti[v.progetto] ||= { ore: 0, valore: 0, voci: 0, ultima: '' };
+    tp.ore += v.ore || 0; tp.valore += val; tp.voci++;
+    if (v.data > tp.ultima) tp.ultima = v.data;
+  }
+  const pulisci = o => { o.ore = arrotonda(o.ore); o.valore = arrotonda(o.valore); };
+  pulisci(out); Object.values(out.committenti).forEach(pulisci); Object.values(out.progetti).forEach(pulisci);
+  out.giorni = out.giorni.size;
+  return out;
+}
+
+/* Per il grafico: n mesi fino a `fino`, con ore e valore per committente. */
+export function serieMesi(stato, fino = meseDi(oggi()), n = 12) {
+  const mesi = Array.from({ length: n }, (_, i) => spostaMesi(fino, i - n + 1));
+  const idx = Object.fromEntries(mesi.map((m, i) => [m, i]));
+  const righe = mesi.map(m => ({ mese: m, ore: {}, valore: {}, oreTot: 0, valoreTot: 0 }));
+  for (const v of lista(stato.voci)) {
+    const r = righe[idx[meseDi(v.data)]];
+    if (!r) continue;
+    const c = stato.progetti[v.progetto]?.committente || '?', val = valoreVoce(stato, v);
+    r.ore[c] = arrotonda((r.ore[c] || 0) + (v.ore || 0)); r.valore[c] = arrotonda((r.valore[c] || 0) + val);
+    r.oreTot = arrotonda(r.oreTot + (v.ore || 0)); r.valoreTot = arrotonda(r.valoreTot + val);
+  }
+  return righe;
+}
+
+/* I progetti di un committente: prima quelli usati più di recente. */
+export function progettiDi(stato, committente, { soloAttivi = false } = {}) {
+  const ultima = {};
+  for (const v of lista(stato.voci)) if (!(ultima[v.progetto] >= v.data)) ultima[v.progetto] = v.data;
+  return lista(stato.progetti)
+    .filter(p => (!committente || p.committente === committente) && (!soloAttivi || p.attivo))
+    .map(p => ({ ...p, ultima: ultima[p.id] || '' }))
+    .sort((a, b) => b.ultima.localeCompare(a.ultima) || a.nome.localeCompare(b.nome, 'it'));
+}
+
+/* Le descrizioni già usate su un progetto, dalla più frequente negli ultimi tempi. */
+export function descrizioniUsate(stato, progetto, quante = 6) {
+  const conta = new Map();
+  for (const v of voci(stato, { progetto }).slice(0, 60)) {
+    const d = (v.descr || '').trim();
+    if (d) conta.set(d, (conta.get(d) || 0) + 1);
+  }
+  return [...conta.entries()].sort((a, b) => b[1] - a[1]).slice(0, quante).map(x => x[0]);
+}
+
+/* ---------- prezzo fisso, monte ore ---------- */
+export function contiProgetto(stato, p) {
+  const sue = lista(stato.voci).filter(v => v.progetto === p.id);
+  const ore = arrotonda(sue.reduce((s, v) => s + (v.ore || 0), 0));
+  const out = { ore, voci: sue.length, ultima: sue.reduce((m, v) => v.data > m ? v.data : m, '') };
+  if (p.tipo === 'fisso') {
+    const tr = p.tranche || [];
+    out.importo = p.importo || 0;
+    out.incassato = arrotonda(tr.filter(t => t.pagata).reduce((s, t) => s + (t.importo || 0), 0));
+    out.inAttesa = arrotonda(tr.filter(t => !t.pagata).reduce((s, t) => s + (t.importo || 0), 0));
+    out.residuo = arrotonda(Math.max(0, out.importo - out.incassato));
+    out.pagamento = out.importo > 0 && out.residuo === 0 ? 'saldato' : out.incassato > 0 ? 'parziale' : 'aperto';
+    out.resaOraria = ore > 0 && out.importo > 0 ? arrotonda(out.importo / ore) : null;
+  } else {
+    out.valore = arrotonda(sue.reduce((s, v) => s + valoreVoce(stato, v), 0));
+  }
+  if (p.monteOre) {
+    out.monteUsato = arrotonda(sue.filter(v => !p.monteDal || v.data >= p.monteDal).reduce((s, v) => s + (v.ore || 0), 0));
+    out.monteResiduo = arrotonda(p.monteOre - out.monteUsato);
+  }
+  return out;
+}
+
+/* ---------- fatture ed economia ---------- */
+/* IVA e bollo di una fattura nuova, dalle regole del committente. */
+export function calcolaFattura(committente, imponibile) {
+  const imp = arrotonda(imponibile || 0);
+  const iva = arrotonda(imp * (committente?.iva || 0) / 100);
+  const bollo = imp > 77.47 ? (committente?.bollo || 0) : 0;
+  return { imponibile: imp, iva, bollo, totale: arrotonda(imp + iva + bollo) };
+}
+export const totaleFattura = f => arrotonda((f.imponibile || 0) + (f.iva || 0) + (f.bollo || 0));
+
+export function fatture(stato, f = {}) {
+  return lista(stato.fatture).filter(x =>
+    (!f.committente || x.committente === f.committente) && (!f.anno || (x.data || '').startsWith(f.anno)))
+    .sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.t || 0) - (a.t || 0));
+}
+
+const contoVuoto = () => ({ ore: 0, maturato: 0, imponibile: 0, iva: 0, bollo: 0, totale: 0, incassato: 0,
+  daIncassare: 0, daFatturare: 0, fatture: 0 });
+
+/* Il quadro economico di un anno: totali e per committente, mese per mese.
+   - maturato: quanto vale il lavoro a ore (e gli importi a corpo) registrato nell'anno
+   - imponibile / iva / bollo / totale: dalle fatture emesse nell'anno
+   - daFatturare: per i mesi da `contiDal` del committente in poi, maturato meno fatturato su quel mese */
+export function economia(stato, anno, rif = oggi()) {
+  const out = { anno, totale: contoVuoto(), committenti: {}, mesi: [] };
+  const conto = id => out.committenti[id] ||= contoVuoto();
+  for (const c of committenti(stato)) conto(c.id);
+  const mesi = Array.from({ length: 12 }, (_, i) => `${anno}-${due(i + 1)}`);
+  const perMese = Object.fromEntries(mesi.map(m => [m, {}]));
+  const cella = (m, c) => perMese[m][c] ||= { ore: 0, maturato: 0, fatturato: 0, incassato: 0, fatture: [] };
+
+  for (const v of lista(stato.voci)) {
+    if (!v.data.startsWith(anno)) continue;
+    const c = stato.progetti[v.progetto]?.committente;
+    if (!c || !esiste(stato.committenti[c])) continue;
+    const val = valoreVoce(stato, v), x = cella(meseDi(v.data), c);
+    x.ore += v.ore || 0; x.maturato += val;
+    conto(c).ore += v.ore || 0; conto(c).maturato += val;
+  }
+  for (const f of lista(stato.fatture)) {
+    if (!esiste(stato.committenti[f.committente])) continue;
+    const tot = totaleFattura(f);
+    if ((f.data || '').startsWith(anno)) {
+      const k = conto(f.committente);
+      k.imponibile += f.imponibile || 0; k.iva += f.iva || 0; k.bollo += f.bollo || 0; k.totale += tot; k.fatture++;
+      if (f.pagata) k.incassato += tot; else k.daIncassare += tot;
+    }
+    if (f.mese && perMese[f.mese]) {
+      const x = cella(f.mese, f.committente);
+      x.fatturato += f.imponibile || 0; x.fatture.push(f.id);
+      if (f.pagata) x.incassato += f.imponibile || 0;
+    }
+  }
+  const meseOggi = meseDi(rif);
+  for (const m of mesi) {
+    const riga = { mese: m, committenti: {} };
+    for (const c of committenti(stato)) {
+      const x = cella(m, c.id);
+      x.ore = arrotonda(x.ore); x.maturato = arrotonda(x.maturato); x.fatturato = arrotonda(x.fatturato);
+      const contato = !c.contiDal || m >= c.contiDal;
+      x.daFatturare = contato && m <= meseOggi ? arrotonda(Math.max(0, x.maturato - x.fatturato)) : 0;
+      x.stato = x.maturato === 0 && x.fatturato === 0 ? 'vuoto'
+        : !contato && x.fatturato === 0 ? 'chiuso'
+        : x.fatturato + 0.005 < x.maturato ? (m === meseOggi ? 'corso' : x.fatturato > 0 ? 'parziale' : 'daFatturare')
+        : x.incassato + 0.005 >= x.fatturato ? 'pagato' : 'fatturato';
+      conto(c.id).daFatturare += x.daFatturare;
+      riga.committenti[c.id] = x;
+    }
+    out.mesi.push(riga);
+  }
+  for (const k of Object.values(out.committenti)) {
+    for (const campo of Object.keys(k)) { k[campo] = arrotonda(k[campo]); out.totale[campo] = arrotonda(out.totale[campo] + k[campo]); }
+  }
+  return out;
+}
+
+/* I progetti a prezzo fisso con i loro conti; prima quelli ancora da incassare. */
+export function prezziFissi(stato, committente) {
+  return lista(stato.progetti).filter(p => p.tipo === 'fisso' && (!committente || p.committente === committente))
+    .map(p => ({ progetto: p, ...contiProgetto(stato, p) }))
+    .sort((a, b) => (a.pagamento === 'saldato') - (b.pagamento === 'saldato') || b.residuo - a.residuo ||
+      a.progetto.nome.localeCompare(b.progetto.nome, 'it'));
+}
+
+/* ---------- esportazione ---------- */
+/* La tabella delle attività come la vuole chi la riceve: una riga per voce, dalla più vecchia.
+   Restituisce {intestazioni, righe, tipi} — tipi: 'data' | 'testo' | 'ore' | 'intero' | 'euro'. */
+export function tabellaAttivita(stato, elenco, { conImporti = true, conMinuti = false } = {}) {
+  const colonne = [['Data', 'data'], ['Cliente', 'testo'], ['Attività', 'testo'], ['Ore', 'ore']];
+  if (conMinuti) colonne.push(['Minuti', 'intero']);
+  if (conImporti) colonne.push(['Importo €', 'euro']);
+  colonne.push(['Note', 'testo']);
+  const piuCommittenti = new Set(elenco.map(v => stato.progetti[v.progetto]?.committente)).size > 1;
+  if (piuCommittenti) colonne.splice(1, 0, ['Committente', 'testo']);
+  const righe = [...elenco].sort((a, b) => a.data.localeCompare(b.data) || (a.t || 0) - (b.t || 0)).map(v => {
+    const p = stato.progetti[v.progetto];
+    const r = [v.data];
+    if (piuCommittenti) r.push(stato.committenti[p?.committente]?.nome || '');
+    r.push(etichettaProgetto(p), (v.formazione ? 'Formazione · ' : '') + (v.descr || ''), v.ore || 0);
+    if (conMinuti) r.push(oreInMinuti(v.ore));
+    if (conImporti) r.push(valoreVoce(stato, v));
+    r.push(v.note || '');
+    return r;
+  });
+  return { intestazioni: colonne.map(c => c[0]), tipi: colonne.map(c => c[1]), righe };
+}
+
+const cellaTesto = (v, tipo) => tipo === 'data' ? dataBreve(v) : tipo === 'ore' ? scriviOre(v)
+  : tipo === 'euro' ? scriviEuro(v, false) : String(v ?? '');
+/* Tabulazioni: si incolla dritta in Excel, Fogli Google o in una mail. */
+export function tabellaInTesto(t, conTotale = true) {
+  const pulisci = s => String(s).replace(/[\t\r\n]+/g, ' ');
+  const righe = [t.intestazioni, ...t.righe.map(r => r.map((v, i) => cellaTesto(v, t.tipi[i])))];
+  if (conTotale && t.righe.length) {
+    righe.push(t.tipi.map((tipo, i) => i === 0 ? 'Totale'
+      : ['ore', 'euro', 'intero'].includes(tipo) ? cellaTesto(arrotonda(t.righe.reduce((s, r) => s + (r[i] || 0), 0)), tipo) : ''));
+  }
+  return righe.map(r => r.map(pulisci).join('\t')).join('\n');
+}
+
+/* Un riepilogo a parole, da incollare in una mail o in chat. */
+export function riepilogoInTesto(stato, elenco, titolo, { conImporti = true } = {}) {
+  const tot = totali(stato, elenco);
+  const righe = [titolo, ''];
+  const perProgetto = Object.entries(tot.progetti).sort((a, b) => b[1].ore - a[1].ore);
+  for (const [id, t] of perProgetto) {
+    righe.push(`${etichettaProgetto(stato.progetti[id])}: ${scriviOre(t.ore)} h` + (conImporti && t.valore ? ` · ${scriviEuro(t.valore)}` : ''));
+    const sue = elenco.filter(v => v.progetto === id).sort((a, b) => a.data.localeCompare(b.data));
+    for (const v of sue) {
+      righe.push(`  ${dataBreve(v.data).slice(0, 5)}  ${scriviOre(v.ore)} h  ${(v.formazione ? 'Formazione · ' : '') + (v.descr || '')}`.trimEnd());
+    }
+    righe.push('');
+  }
+  righe.push(`Totale: ${scriviOre(tot.ore)} h` + (conImporti ? ` · ${scriviEuro(tot.valore)}` : ''));
+  return righe.join('\n');
+}
