@@ -251,14 +251,14 @@ export function serieMesi(stato, fino = meseDi(oggi()), n = 12) {
   return righe;
 }
 
-/* I progetti di un committente: prima quelli usati più di recente. */
+/* I progetti di un committente, in ordine alfabetico (con `ultima` = data dell'ultima attività). */
 export function progettiDi(stato, committente, { soloAttivi = false } = {}) {
   const ultima = {};
   for (const v of lista(stato.voci)) if (!(ultima[v.progetto] >= v.data)) ultima[v.progetto] = v.data;
   return lista(stato.progetti)
     .filter(p => (!committente || p.committente === committente) && (!soloAttivi || p.attivo))
     .map(p => ({ ...p, ultima: ultima[p.id] || '' }))
-    .sort((a, b) => b.ultima.localeCompare(a.ultima) || a.nome.localeCompare(b.nome, 'it'));
+    .sort((a, b) => etichettaProgetto(a).localeCompare(etichettaProgetto(b), 'it', { sensitivity: 'base', numeric: true }));
 }
 
 /* Le descrizioni già usate su un progetto, dalla più frequente negli ultimi tempi. */

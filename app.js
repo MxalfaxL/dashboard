@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-7';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-7';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-7';
+import * as M from './motore.js?v=2026.11.28-8';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-8';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-8';
 
-const VERSIONE_APP = '2026.11.28-7';
+const VERSIONE_APP = '2026.11.28-8';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -186,7 +186,7 @@ function home() {
     const pezzi = cc.filter(c => t.committenti[c.id]?.ore > 0)
       .map(c => `<i class="${classeC(c.id)}" style="height:${(t.committenti[c.id].ore / maxGiorno * 100).toFixed(1)}%"></i>`).join('');
     const etichetta = `${M.dataLunga(g)}: ${t.ore ? h(t.ore) + ' ore' : 'niente'}`;
-    return `<button class="col ${g === oggi ? 'oggi' : ''}" data-az="nuova" data-data="${g}" title="${esc(etichetta)}" aria-label="${esc(etichetta)}">
+    return `<button class="col ${g === oggi ? 'oggi' : ''}" data-az="apri-giorno" data-data="${g}" title="${esc(etichetta)}" aria-label="${esc(etichetta)}">
       <span class="tot num">${t.ore ? h(t.ore) : ''}</span><span class="pila-ore">${pezzi}</span><span class="gi">${M.GIORNI[M.daChiave(g).getDay()][0].toUpperCase()}</span></button>`;
   }).join('');
 
@@ -202,7 +202,7 @@ function home() {
     <div class="griglia g2">
       <section class="scheda settimana"><header style="margin:0"><h2>Questa settimana</h2><b class="num">${h(oreSettimana)} ore</b></header>
         <div class="colonne">${colonne}</div>
-        <div class="piccolo muto">${oreOggi ? 'Oggi ' + h(oreOggi) + ' ore.' : 'Oggi ancora niente.'} Tocca un giorno per aggiungere ore.</div></section>
+        <div class="piccolo muto">${oreOggi ? 'Oggi ' + h(oreOggi) + ' ore.' : 'Oggi ancora niente.'} Tocca un giorno per vedere cosa hai fatto.</div></section>
       <section class="scheda"><header><h2>Ultime attività</h2><button class="btn piccolo" data-vai="attivita">Tutte</button></header>
         <div class="lista">${ultime || '<div class="niente">Registra le prime ore con il tasto +</div>'}</div></section>
     </div>
@@ -415,7 +415,7 @@ function progetti() {
   if (!cc.length) return benvenuto();
   if (!comm(ui.tabProgetti) || comm(ui.tabProgetti).vuoto) ui.tabProgetti = (comm(pref.committente) && !comm(pref.committente).vuoto ? pref.committente : cc[0].id);
   const c = comm(ui.tabProgetti), tutti = M.progettiDi(stato, c.id), mostrati = tutti.filter(p => !ui.soloAttivi || p.attivo);
-  const ordinati = [...mostrati].sort((a, b) => b.attivo - a.attivo || b.ultima.localeCompare(a.ultima) || a.nome.localeCompare(b.nome, 'it'));
+  const ordinati = mostrati;                         // già in ordine alfabetico
   const riga = p => {
     const k = M.contiProgetto(stato, p), lavori = M.lavoriDi(p);
     const pastiglie = lavori.map(l => { const kl = M.contiLavoro(stato, p, l); return `<span class="stato ${STATI_FISSO[kl.pagamento][0]}">${esc(l.nome)} · ${eur(l.importo || 0)}</span>`; }).join('');
@@ -555,6 +555,24 @@ function economia() {
       <tbody>${cc.map(c => rigaConto(pallino(c.id) + esc(c.nome), e.committenti[c.id])).join('')}${rigaConto('Totale', t, 'totale')}</tbody></table></div>
       <p class="piccolo muto" style="margin-top:12px">Fatturato netto = i compensi, senza IVA, bollo e rimborsi. Lavoro registrato = ore per tariffa più gli importi a corpo: può essere meno del fatturato, se in fattura ci sono voci che non hai registrato come attività.</p></section>
   </div>`;
+}
+
+/* Cosa hai fatto in un giorno: le attività, divise per committente, con le frecce per passare al giorno prima o dopo. */
+function apriGiorno(data) {
+  const elenco = M.voci(stato, { dal: data, al: data }).reverse(), tot = M.totali(stato, elenco);
+  const riga = v => { const p = prog(v.progetto), val = M.valoreVoce(stato, v); return `<button class="voce" data-az="apri-voce" data-id="${v.id}">${pallino(p?.committente)}
+      <span><span class="titolo">${esc(M.etichettaProgetto(p))}</span><span class="testo">${etichetteVoce(v)}${esc(v.descr || '')}</span>${v.note ? `<span class="nota">${esc(v.note)}</span>` : ''}</span>
+      <span class="destra">${destraVoce(v, val)}</span></button>`; };
+  const gruppi = M.committentiAttivi(stato).map(c => ({ c, voci: elenco.filter(v => prog(v.progetto)?.committente === c.id) })).filter(g => g.voci.length);
+  apriFoglio(`<div class="foglio" id="fGiorno">${testaFoglio(`<span style="text-transform:capitalize">${M.dataLunga(data, true)}</span>`)}
+    <div class="corpo-f">
+      <div class="riga" style="justify-content:space-between"><div class="passo"><button type="button" data-az="apri-giorno" data-data="${M.spostaGiorni(data, -1)}" aria-label="Giorno prima">${ic('sx')}</button>
+          <span style="min-width:96px">${M.dataVicina(data)}</span><button type="button" data-az="apri-giorno" data-data="${M.spostaGiorni(data, 1)}" aria-label="Giorno dopo">${ic('dx')}</button></div>
+        <b class="num" style="font-size:18px">${h(tot.ore)} ore${pref.conImporti && tot.valore ? ' · ' + eur(tot.valore) : ''}</b></div>
+      ${gruppi.map(g => { const t = M.totali(stato, g.voci); return `<div><div class="sezione"><h3>${pallino(g.c.id)} ${esc(g.c.nome)}</h3><b class="num">${h(t.ore)} ore</b></div>
+        <div class="lista">${g.voci.map(riga).join('')}</div></div>`; }).join('') || '<div class="niente">Niente registrato in questo giorno.</div>'}
+    </div>
+    <footer><span class="spazio"></span><button type="button" class="btn primario grande" data-az="nuova" data-data="${data}">${ic('piu')}Registra ore per questo giorno</button></footer></div>`);
 }
 
 /* Il dettaglio di un mese per un committente: cliente per cliente, attività per attività. */
@@ -1103,6 +1121,7 @@ const AZIONI = {
   'l-annulla': () => dopoLavoro($('#fLavoro').dataset.p),
   'l-elimina': () => eliminaLavoro(),
   'apri-mese': b => apriMese(b.dataset.c, b.dataset.mese),
+  'apri-giorno': b => apriGiorno(b.dataset.data),
   'vedi-mese': b => { ui.f = { ...ui.f, periodo: 'mese', mese: b.dataset.mese, committente: b.dataset.c, progetto: '', testo: '', senzaOre: false }; togliFoglio(); vai('attivita'); },
   'filtra-committente': b => { ui.f = { ...ui.f, periodo: 'mese', mese: M.meseDi(M.oggi()), committente: b.dataset.id, progetto: '', testo: '', senzaOre: false }; vai('attivita'); },
   grafico: b => { ui.grafico = b.dataset.v; disegna(); },
