@@ -214,3 +214,15 @@ test('un progetto vecchio stile, tutto a prezzo fisso, vale come un lavoro solo'
   const x = M.prezziFissi(s).find(r => r.progetto.id === 'vec');
   assert.equal(x.lavoro.nome, 'Portale'); assert.equal(x.pagamento, 'saldato'); assert.equal(x.ore, 4);
 });
+
+test('cliente in sospeso: le ore si registrano ma non entrano nel da fatturare', () => {
+  let s = statoProva();
+  assert.equal(M.economia(s, '2026', '2026-11-28').committenti.alfa.daFatturare, 150);
+  s = M.metti(s, 'progetti', { ...s.progetti.a81, sospeso: true }, 9);
+  const e = M.economia(s, '2026', '2026-11-28');
+  assert.equal(e.committenti.alfa.daFatturare, 0);
+  assert.equal(e.committenti.alfa.sospeso, 150);
+  assert.equal(e.committenti.alfa.maturato, 150);          // il lavoro resta registrato
+  assert.equal(e.mesi[10].committenti.alfa.stato, 'sospeso');
+  assert.deepEqual(M.daFatturare(s, 'alfa'), []);
+});

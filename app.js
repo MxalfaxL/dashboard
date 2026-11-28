@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-8';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-8';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-8';
+import * as M from './motore.js?v=2026.11.28-9';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-9';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-9';
 
-const VERSIONE_APP = '2026.11.28-8';
+const VERSIONE_APP = '2026.11.28-9';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -422,7 +422,7 @@ function progetti() {
     return `<div class="prog ${p.attivo ? '' : 'spento'} ${classeC(p.committente)}">
       <button class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="attiva" data-id="${p.id}" aria-label="${p.attivo ? 'Disattiva' : 'Attiva'} ${esc(p.nome)}"></button>
       <button class="corpo" data-az="apri-cliente" data-id="${p.id}"><b>${esc(M.etichettaProgetto(p))}</b>
-        <span class="piccolo tenue">A ore · ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}</span>
+        <span class="piccolo tenue">A ore · ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}${p.sospeso ? ' · in sospeso' : ''}</span>
         ${pastiglie ? `<span class="chips" style="gap:6px;margin-top:4px">${pastiglie}</span>` : ''}</button>
       <div class="numeri"><b class="num">${h(k.ore)} h</b> <span class="piccolo muto">${k.ultima ? '· ' + M.dataVicina(k.ultima).toLowerCase() : '· mai usato'}</span></div>
       <button class="btn piccolo nascondi-tel" data-az="apri-cliente" data-id="${p.id}">Apri</button></div>`;
@@ -465,7 +465,8 @@ function cliente(id) {
       <div><span>Ore in tutto</span><b class="num">${h(k.ore)}</b><small>${k.ultima ? 'ultima: ' + M.dataVicina(k.ultima).toLowerCase() : 'nessuna attività'}</small></div>
       <div><span>A ${M.nomeMese(mese, false)}</span><b class="num">${h(delMese.ore)} ore</b><small class="num">${eur(delMese.valore)}</small></div>
       <div><span>Assistenza a ore</span><b class="num">${eur(k.valore)}</b><small class="num">${h(k.oreAOre)} ore a ${eur(M.tariffaDi(stato, p))}/h</small></div>
-      <div><span>Da fatturare</span><b class="num">${eur(daFatt)}</b><small>${aperte.length ? aperte.length + ' attività' : 'niente in sospeso'}</small></div>
+      ${p.sospeso ? `<div><span>In sospeso</span><b class="num">${eur(M.totali(stato, tutte.filter(v => !v.fattura)).valore)}</b><small>fuori dal da fatturare</small></div>`
+        : `<div><span>Da fatturare</span><b class="num">${eur(daFatt)}</b><small>${aperte.length ? aperte.length + ' attività' : 'tutto fatturato'}</small></div>`}
     </div>
     <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><button class="btn piccolo" data-az="nuovo-lavoro" data-p="${id}">${ic('piu')}Aggiungi</button></header>
       ${lavori.length || monte ? `<div class="griglia g2">${lavori.map(schedaFisso).join('')}${monte}</div>`
@@ -482,7 +483,7 @@ function cliente(id) {
 
 /* ---------- economia ---------- */
 const STATI_MESE = { vuoto: ['', '—'], chiuso: ['', 'Chiuso'], corso: ['corso', 'In corso'], daFatturare: ['serio', 'Da fatturare'],
-  parziale: ['attesa', 'Fatturato in parte'], fatturato: ['bene', 'Fatturato'] };
+  parziale: ['attesa', 'Fatturato in parte'], fatturato: ['bene', 'Fatturato'], sospeso: ['', 'In sospeso'] };
 function economia() {
   if (!M.committentiAttivi(stato).length && !M.committenti(stato).length) return benvenuto();
   const e = M.economia(stato, ui.anno), t = e.totale, meseOggi = M.meseDi(M.oggi());
@@ -493,6 +494,15 @@ function economia() {
       <span class="testo">${esc(f.descr || (f.righe || []).map(r => r.descrizione).join(' · '))}</span>
       <button class="stato ${f.pagata ? 'bene' : 'attesa'}" data-az="paga" data-id="${f.id}" style="margin-top:6px" title="Tocca per cambiare">${f.pagata ? 'Pagata' + (f.dataPagamento ? ' il ' + M.dataBreve(f.dataPagamento) : '') : 'Da incassare · tocca quando ti pagano'}</button></span>
     <span class="destra"><b class="num">${eur(M.totaleFattura(f))}</b><small class="num">netto ${eur(f.imponibile)}</small></span></div>`;
+
+  /* i clienti in sospeso di un committente: lavoro registrato, ma tenuto fuori dal da fatturare */
+  const sospesi = c => {
+    const righe = M.progettiDi(stato, c.id).filter(p => p.sospeso).map(p => ({ p, t: M.totali(stato, M.voci(stato, { progetto: p.id }).filter(v => !v.fattura)) })).filter(x => x.t.valore > 0);
+    if (!righe.length) return '';
+    return `<div class="sezione"><h3>In sospeso</h3><b class="num muto">${eur(e.committenti[c.id].sospeso)}</b></div>
+      <div class="lista">${righe.map(({ p, t }) => `<button class="voce" data-az="apri-cliente" data-id="${p.id}" style="grid-template-columns:minmax(0,1fr) auto">
+        <span><span class="titolo">${esc(p.nome)}</span><span class="testo">${h(t.ore)} ore registrate · fuori dal da fatturare finché non decidi</span></span><b class="num muto">${eur(t.valore)}</b></button>`).join('')}</div>`;
+  };
 
   /* un riquadro per committente: fatturato netto, IVA e bollo, incassato; poi cosa resta da fatturare e da incassare */
   const blocco = c => {
@@ -515,6 +525,7 @@ function economia() {
           <span><span class="titolo">${esc(x.progetto.nome)}</span><span class="testo">${esc(x.lavoro.nome)} · prezzo fisso</span></span><b class="num">${eur(x.daFatturare)}</b></button>`).join('')}
         ${totFatturare ? '' : '<div class="niente">Niente da fatturare</div>'}</div>
       ${totFatturare ? `<button class="btn primario" style="margin-top:10px;justify-self:start" data-az="prepara" data-c="${c.id}">Prepara la fattura</button>` : ''}`}
+      ${sospesi(c)}
       <div class="sezione"><h3>Da incassare</h3><b class="num">${eur(k.daIncassare)}</b></div>
       <div class="lista">${daIncassare.map(rigaFattura).join('') || '<div class="niente">Nessuna fattura in attesa di pagamento</div>'}</div>
     </section>`;
@@ -869,6 +880,7 @@ function apriProgetto(id, nuovo = {}) {
           <label class="campo"><span>Contate dal</span><input type="date" id="pMonteDal" value="${p.monteDal || ''}"></label></div></div>
       <label class="campo"><span>Note</span><textarea id="pNote" rows="2">${esc(p.note || '')}</textarea></label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="commuta" id="pAttivo"></button>Attivo: compare quando registri le ore</label>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.sospeso}" data-az="commuta" id="pSospeso"></button>In sospeso: segno le ore, ma decido dopo come fatturarle</label>
     </div>
     <footer>${id ? `<button type="button" class="btn pericolo" data-az="p-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
       <button type="button" class="btn" data-az="chiudi">Annulla</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
@@ -882,7 +894,7 @@ function salvaProgetto(inSilenzio = false) {
   const p = { ...base, nome, committente: $('#pCommittente').value,
     tariffa: M.leggiEuro($('#pTariffa').value), tariffaFormazione: M.leggiEuro($('#pTariffaF').value),
     monteOre: M.leggiEuro($('#pMonte').value), monteDal: $('#pMonteDal').value || null,
-    note: $('#pNote').value.trim(), attivo: $('#pAttivo').getAttribute('aria-checked') === 'true' };
+    note: $('#pNote').value.trim(), attivo: $('#pAttivo').getAttribute('aria-checked') === 'true', sospeso: $('#pSospeso').getAttribute('aria-checked') === 'true' };
   if (M.canonico({ ...p, t: 0 }) !== M.canonico({ ...base, t: 0 }) || !id) salva('progetti', p);
   ui.tabProgetti = p.committente;
   if (!inSilenzio) { chiudiFoglio(); disegna(); avvisa(id ? 'Salvato' : 'Cliente creato'); }

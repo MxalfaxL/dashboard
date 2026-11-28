@@ -4,7 +4,7 @@
    Stato:
      committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket,
                         rigaFattura, rigaFormazione, soloFatture, ordine, t} }
-     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo,
+     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso,
                         lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
                  Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
                  prezzo fisso (`lavori`). Una voce con `lavoro` va su quel lavoro, senza va a ore.
@@ -331,6 +331,7 @@ export function fatture(stato, f = {}) {
 export function daFatturare(stato, committente, finoA) {
   const dal = stato.committenti[committente]?.contiDal;
   return lista(stato.voci).filter(v => stato.progetti[v.progetto]?.committente === committente && !v.fattura
+    && !stato.progetti[v.progetto]?.sospeso                    // cliente in sospeso: si decide dopo come fatturarlo
     && (!dal || meseDi(v.data) >= dal) && (!finoA || v.data <= finoA) && valoreVoce(stato, v) > 0)
     .sort((a, b) => a.data.localeCompare(b.data) || (a.t || 0) - (b.t || 0));
 }
@@ -366,32 +367,35 @@ export function righeFattura(stato, committente, elenco) {
 }
 
 const contoVuoto = () => ({ ore: 0, maturato: 0, imponibile: 0, iva: 0, bollo: 0, altro: 0, totale: 0, incassato: 0,
-  daIncassare: 0, daFatturare: 0, daFatturareFissi: 0, fatture: 0 });
+  daIncassare: 0, daFatturare: 0, daFatturareFissi: 0, sospeso: 0, fatture: 0 });
 
 /* Il quadro economico di un anno: totali e per committente, mese per mese.
    - maturato: quanto vale il lavoro a ore (e gli importi a corpo) registrato nell'anno
    - imponibile / iva / bollo / altro / totale / incassato: dalle fatture emesse nell'anno
    - daIncassare: tutte le fatture non pagate, di qualsiasi anno
    - daFatturare: tutte le attività non ancora su una fattura (da `contiDal`), di qualsiasi anno;
-     daFatturareFissi: quanto resta da fatturare dei lavori a prezzo fisso */
+     daFatturareFissi: quanto resta da fatturare dei lavori a prezzo fisso
+   - sospeso: il lavoro non fatturato dei clienti «in sospeso», che resta fuori dal da fatturare */
 export function economia(stato, anno, rif = oggi()) {
   const out = { anno, totale: contoVuoto(), committenti: {}, mesi: [] };
   const conto = id => out.committenti[id] ||= contoVuoto();
   for (const c of committenti(stato)) conto(c.id);
   const mesi = Array.from({ length: 12 }, (_, i) => `${anno}-${due(i + 1)}`);
   const perMese = Object.fromEntries(mesi.map(m => [m, {}]));
-  const cella = (m, c) => perMese[m][c] ||= { ore: 0, maturato: 0, fatturato: 0, daFatturare: 0 };
+  const cella = (m, c) => perMese[m][c] ||= { ore: 0, maturato: 0, fatturato: 0, daFatturare: 0, sospeso: 0 };
 
   for (const v of lista(stato.voci)) {
     const c = stato.progetti[v.progetto]?.committente;
     if (!c || !esiste(stato.committenti[c])) continue;
     const val = valoreVoce(stato, v), dal = stato.committenti[c].contiDal;
-    const aperta = !v.fattura && val > 0 && (!dal || meseDi(v.data) >= dal) && v.data <= rif;
+    const nonFatturata = !v.fattura && val > 0 && (!dal || meseDi(v.data) >= dal) && v.data <= rif;
+    const sospesa = nonFatturata && !!stato.progetti[v.progetto].sospeso, aperta = nonFatturata && !sospesa;
     if (aperta) conto(c).daFatturare += val;
+    if (sospesa) conto(c).sospeso += val;
     if (!v.data.startsWith(anno)) continue;
     const x = cella(meseDi(v.data), c);
     x.ore += v.ore || 0; x.maturato += val;
-    if (v.fattura) x.fatturato += val; else if (aperta) x.daFatturare += val;
+    if (v.fattura) x.fatturato += val; else if (aperta) x.daFatturare += val; else if (sospesa) x.sospeso += val;
     conto(c).ore += v.ore || 0; conto(c).maturato += val;
   }
   for (const p of lista(stato.progetti)) {
@@ -413,7 +417,7 @@ export function economia(stato, anno, rif = oggi()) {
       const x = cella(m, c.id);
       for (const k of Object.keys(x)) x[k] = arrotonda(x[k]);
       x.stato = x.maturato === 0 ? 'vuoto'
-        : x.daFatturare === 0 ? (x.fatturato > 0 ? 'fatturato' : 'chiuso')
+        : x.daFatturare === 0 ? (x.fatturato > 0 ? 'fatturato' : x.sospeso > 0 ? 'sospeso' : 'chiuso')
         : m === meseOggi ? 'corso' : x.fatturato > 0 ? 'parziale' : 'daFatturare';
       riga.committenti[c.id] = x;
     }
