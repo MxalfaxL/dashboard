@@ -102,6 +102,8 @@ test('economia dell\'anno: lavoro svolto, fatture, da fatturare, da incassare', 
   assert.equal(e.committenti.alfa.daFatturareFissi, 0);    // il lavoro da 4600 ha già le sue due tranche
   assert.equal(e.committenti.beta.daFatturare, 0);
   assert.equal(e.committenti.beta.daIncassare, 725.4);     // 570 + IVA 125,40 + 30 di rimborso
+  assert.equal(e.committenti.beta.daIncassareNetto, 570); assert.equal(e.committenti.beta.daIncassareIva, 125.4);
+  assert.equal(e.committenti.alfa.incassatoNetto, 50); assert.equal(e.committenti.alfa.incassatoIva, 0);
   assert.equal(e.totale.iva, 125.4);
   assert.equal(e.mesi[9].committenti.alfa.stato, 'fatturato');
   assert.equal(e.mesi[10].committenti.alfa.stato, 'corso');

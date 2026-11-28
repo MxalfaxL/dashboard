@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-11';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-11';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-11';
+import * as M from './motore.js?v=2026.11.28-12';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-12';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-12';
 
-const VERSIONE_APP = '2026.11.28-11';
+const VERSIONE_APP = '2026.11.28-12';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -513,9 +513,10 @@ function economia() {
     const totFatturare = M.arrotonda(k.daFatturare + k.daFatturareFissi);
     return `<section class="scheda comm ${classeC(c.id)}">
       <header><h2>${pallino(c.id)} ${esc(c.nome)}</h2><span class="muto piccolo">Anno ${ui.anno}</span></header>
-      <div class="terna"><div><span>Fatturato totale</span><b class="num">${eur(k.totale)}</b><small class="num">${k.fatture === 1 ? '1 fattura' : k.fatture + ' fatture'}</small></div>
-        <div><span>Fatturato netto</span><b class="num">${eur(k.imponibile)}</b><small class="num">a ore ${eur(k.aOre)} · a corpo ${eur(k.aCorpo)}</small></div>
-        <div><span>IVA e bollo</span><b class="num">${eur(k.iva + k.bollo)}</b><small class="num">${k.altro ? 'più rimborsi ' + eur(k.altro) : '&nbsp;'}</small></div></div>
+      <div class="terna"><div><span>Fatturato netto</span><b class="num">${eur(k.imponibile)}</b><small class="num">incassato ${eur(k.incassatoNetto)}</small></div>
+        <div><span>IVA e bollo</span><b class="num">${eur(k.iva + k.bollo)}</b><small class="num">incassato ${eur(k.incassatoIva)}</small></div>
+        <div><span>Fatturato totale</span><b class="num">${eur(k.totale)}</b><small class="num">incassato ${eur(k.incassato)}</small></div></div>
+      <p class="piccolo muto" style="margin-top:10px">${k.fatture === 1 ? '1 fattura' : k.fatture + ' fatture'} · netto a ore ${eur(k.aOre)} · a corpo ${eur(k.aCorpo)}${k.altro ? ' · rimborsi ' + eur(k.altro) : ''}</p>
       ${c.soloFatture ? '' : `
       <div class="sezione"><h3>Da fatturare</h3><b class="num">${eur(totFatturare)}</b></div>
       <div class="lista">${mesiAperti.map(r => { const x = r.committenti[c.id]; return `<button class="voce" data-az="apri-mese" data-c="${c.id}" data-mese="${r.mese}" style="grid-template-columns:minmax(0,1fr) auto">
@@ -537,9 +538,9 @@ function economia() {
     return `<td>${x.maturato || x.ore ? `<button class="link-mese num" data-az="apri-mese" data-c="${c.id}" data-mese="${r.mese}">${eur(x.maturato)}</button>` : '<span class="muto">—</span>'}<div class="piccolo muto">${x.ore ? h(x.ore) + ' ore' : '&nbsp;'}</div></td>
       <td style="text-align:left;padding-left:12px">${x.stato === 'vuoto' ? '' : `<span class="stato nudo ${cl}">${nome}</span>`}</td>`;
   };
-  const colonne = [['Fatturato totale', k => eur(k.totale)], ['Fatturato netto', k => eur(k.imponibile)], ['di cui a ore', k => eur(k.aOre)], ['di cui a corpo', k => eur(k.aCorpo)],
-    ['IVA e bollo', k => eur(k.iva + k.bollo)], ['Rimborsi', k => eur(k.altro)], ['Incassato', k => eur(k.incassato)], ['Da incassare', k => eur(k.daIncassare)],
-    ['Da fatturare', k => eur(k.daFatturare + k.daFatturareFissi)]];
+  const colonne = [['Fatturato netto', k => eur(k.imponibile)], ['di cui a ore', k => eur(k.aOre)], ['di cui a corpo', k => eur(k.aCorpo)], ['IVA e bollo', k => eur(k.iva + k.bollo)],
+    ['Fatturato totale', k => eur(k.totale)], ['Incassato netto', k => eur(k.incassatoNetto)], ['Incassato IVA e bollo', k => eur(k.incassatoIva)], ['Incassato totale', k => eur(k.incassato)],
+    ['Da incassare', k => eur(k.daIncassare)], ['Da fatturare', k => eur(k.daFatturare + k.daFatturareFissi)]];
   const rigaConto = (nome, k, cl = '') => `<tr class="${cl}"><td>${nome}</td>${colonne.map(([, f]) => `<td>${f(k)}</td>`).join('')}</tr>`;
   const fissi = M.prezziFissi(stato), elencoFatture = M.fatture(stato, { anno: ui.anno });
 
@@ -548,19 +549,20 @@ function economia() {
         <button data-az="anno-passo" data-n="1" aria-label="Anno successivo">${ic('dx')}</button></div></div></div>
   <div class="pila entra">
     <section class="scheda"><header><h2>Il ${ui.anno} in tutto</h2><span class="muto piccolo">${t.fatture} fatture emesse</span></header>
-      <div class="terna">
-        <div><span>Fatturato totale</span><b class="num">${eur(t.totale)}</b><small>quello che c'è scritto sulle fatture</small></div>
-        <div><span>Fatturato netto</span><b class="num">${eur(t.imponibile)}</b><small>i tuoi compensi</small></div>
-        <div><span>IVA e bollo</span><b class="num">${eur(t.iva + t.bollo)}</b><small class="num">IVA ${eur(t.iva)} · bollo ${eur(t.bollo)}${t.altro ? ' · più rimborsi ' + eur(t.altro) : ''}</small></div>
+      <div class="terna incassi">
+        ${[['Fatturato netto', 'i tuoi compensi', t.imponibile, t.incassatoNetto, t.daIncassareNetto],
+           ['IVA e bollo', `IVA ${eur(t.iva)} · bollo ${eur(t.bollo)}`, t.iva + t.bollo, t.incassatoIva, t.daIncassareIva],
+           ['Fatturato totale', 'netto + IVA e bollo' + (t.altro ? ' + rimborsi ' + eur(t.altro) : ''), t.totale, t.incassato, t.daIncassare]]
+          .map(([nome, sotto, valore, inc, da]) => `<div><span>${nome}</span><b class="num">${eur(valore)}</b><small class="num">${sotto}</small>
+            <div class="avanza fine" style="--c:var(--bene);margin:10px 0 8px"><i style="width:${valore ? Math.min(100, inc / valore * 100).toFixed(1) : 0}%"></i></div>
+            <div class="coppia"><span>Incassato</span><b class="num">${eur(inc)}</b></div>
+            <div class="coppia"><span>Da incassare</span><b class="num ${da ? '' : 'muto'}">${eur(da)}</b></div></div>`).join('')}
       </div>
       <div class="terna" style="margin-top:10px">
         <div><span>Netto a ore</span><b class="num">${eur(t.aOre)}</b><small>le ore fatturate</small></div>
         <div><span>Netto a corpo</span><b class="num">${eur(t.aCorpo)}</b><small>prezzi fissi, offerte, premi</small></div>
         <div><span>Da fatturare</span><b class="num">${eur(t.daFatturare + t.daFatturareFissi)}</b><small>lavoro non ancora in fattura${t.sospeso ? ' · in sospeso ' + eur(t.sospeso) : ''}</small></div>
       </div>
-      <div style="margin-top:16px"><div class="riga" style="justify-content:space-between;margin-bottom:6px"><span class="tenue piccolo">Incassato <b class="num" style="color:var(--ink)">${eur(t.incassato)}</b> su ${eur(t.totale)} di fatturato totale</span>
-          <span class="piccolo ${t.daIncassare ? '' : 'muto'}">Da incassare <b class="num">${eur(t.daIncassare)}</b></span></div>
-        <div class="avanza" style="--c:var(--bene)"><i style="width:${t.totale ? Math.min(100, t.incassato / t.totale * 100).toFixed(1) : 0}%"></i></div></div>
     </section>
     <div class="griglia ${attivi.length === 3 ? 'g3' : 'g2'}">${attivi.map(blocco).join('')}</div>
     <section class="scheda"><header><h2>Fatture del ${ui.anno}</h2><button class="btn piccolo" data-az="nuova-fattura">${ic('piu')}Aggiungi a mano</button></header>
@@ -573,7 +575,7 @@ function economia() {
     <section class="scheda"><header><h2>Per committente, ${ui.anno}</h2></header><div class="scorri"><table class="tab-dati">
       <thead><tr><th></th>${colonne.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead>
       <tbody>${cc.map(c => rigaConto(pallino(c.id) + esc(c.nome), e.committenti[c.id])).join('')}${rigaConto('Totale', t, 'totale')}</tbody></table></div>
-      <p class="piccolo muto" style="margin-top:12px">Fatturato totale = netto + IVA e bollo + rimborsi. L'incassato si confronta col fatturato totale, perché chi ti paga versa anche IVA e bollo.</p></section>
+      <p class="piccolo muto" style="margin-top:12px">Fatturato totale = netto + IVA e bollo (+ eventuali rimborsi). L'incassato è diviso allo stesso modo: quello che conta per te è l'incassato netto.</p></section>
   </div>`;
 }
 
