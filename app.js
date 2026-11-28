@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-16';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-16';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-16';
+import * as M from './motore.js?v=2026.11.28-17';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-17';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-17';
 
-const VERSIONE_APP = '2026.11.28-16';
+const VERSIONE_APP = '2026.11.28-17';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -73,7 +73,7 @@ const VISTE = [['home', 'Home', 'casa'], ['attivita', 'Attività', 'lista'], ['p
 let vista = 'home', idVista = null;     // idVista: il cliente aperto, quando vista è 'cliente'
 const ui = {
   f: { periodo: 'mese', mese: M.meseDi(M.oggi()), anno: M.oggi().slice(0, 4), dal: '', al: '', committente: '', progetto: '', testo: '', senzaOre: false },
-  grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', clienteMese: { id: null, mese: '' }, anno: M.oggi().slice(0, 4),
+  grafico: 'ore', tabella: false, tabProgetti: null, quali: 'attivi', clienteMese: { id: null, mese: '' }, cercaProgetti: '', anno: M.oggi().slice(0, 4),
 };
 let bozza = null;          // la voce aperta nel foglio
 
@@ -411,33 +411,46 @@ function esporta(come, pid, mese) {
 }
 
 /* ---------- progetti ---------- */
-function progetti() {
-  const cc = M.committentiAttivi(stato);
-  if (!cc.length) return benvenuto();
-  if (!comm(ui.tabProgetti) || comm(ui.tabProgetti).vuoto) ui.tabProgetti = (comm(pref.committente) && !comm(pref.committente).vuoto ? pref.committente : cc[0].id);
-  const c = comm(ui.tabProgetti), tutti = M.progettiDi(stato, c.id), mostrati = tutti.filter(p => ui.quali === 'tutti' || (ui.quali === 'spenti') === !p.attivo);
-  const ordinati = mostrati;                         // già in ordine alfabetico
+const senzaAccenti = x => (x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+/* Cosa mostra l'elenco dei progetti: senza ricerca segue Attivi / Disattivati / Tutti; scrivendo, cerca tra tutti. */
+function progettiVisibili() {
+  const c = comm(ui.tabProgetti), tutti = M.progettiDi(stato, c.id), q = senzaAccenti(ui.cercaProgetti);
+  const mostrati = q ? tutti.filter(p => senzaAccenti(M.etichettaProgetto(p)).includes(q)) : tutti.filter(p => ui.quali === 'tutti' || (ui.quali === 'spenti') === !p.attivo);
+  return { c, tutti, q, mostrati, uguale: q ? tutti.find(p => senzaAccenti(p.nome) === q) : null };
+}
+function listaProgetti() {
+  const { c, q, mostrati, uguale } = progettiVisibili(), scritto = ui.cercaProgetti.trim();
   const riga = p => {
     const k = M.contiProgetto(stato, p), lavori = M.lavoriDi(p);
     const pastiglie = lavori.map(l => { const kl = M.contiLavoro(stato, p, l); return `<span class="stato ${STATI_FISSO[kl.pagamento][0]}">${esc(l.nome)} · ${eur(l.importo || 0)}</span>`; }).join('');
     return `<div class="prog ${p.attivo ? '' : 'spento'} ${classeC(p.committente)}">
-      <button class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="attiva" data-id="${p.id}" aria-label="${p.attivo ? 'Disattiva' : 'Attiva'} ${esc(p.nome)}"></button>
-      <button class="corpo" data-az="apri-cliente" data-id="${p.id}"><b>${esc(M.etichettaProgetto(p))}</b>
-        <span class="piccolo tenue">A ore · ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}${p.sospeso ? ' · in sospeso' : ''}</span>
+      <button type="button" class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="attiva" data-id="${p.id}" aria-label="${p.attivo ? 'Disattiva' : 'Attiva'} ${esc(p.nome)}"></button>
+      <button type="button" class="corpo" data-az="apri-cliente" data-id="${p.id}"><b>${esc(M.etichettaProgetto(p))}</b>
+        <span class="piccolo tenue">A ore · ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}${p.sospeso ? ' · in sospeso' : ''}${p.attivo ? '' : ' · disattivato'}</span>
         ${pastiglie ? `<span class="chips" style="gap:6px;margin-top:4px">${pastiglie}</span>` : ''}</button>
       <div class="numeri"><b class="num">${h(k.ore)} h</b> <span class="piccolo muto">${k.ultima ? '· ' + M.dataVicina(k.ultima).toLowerCase() : '· mai usato'}</span></div>
-      <button class="btn piccolo nascondi-tel" data-az="apri-cliente" data-id="${p.id}">Apri</button></div>`;
+      <button type="button" class="btn piccolo nascondi-tel" data-az="apri-cliente" data-id="${p.id}">Apri</button></div>`;
   };
+  const aggiungi = q && !uguale ? `<button type="submit" form="fNuovoProgetto" class="voce" style="grid-template-columns:auto minmax(0,1fr);margin-top:6px">${ic('piu')}
+      <span><span class="titolo">Aggiungi «${esc(scritto)}» a ${esc(c.nome)}</span><span class="testo">${mostrati.length ? 'Non è tra questi? ' : 'Nessun cliente con questo nome. '}Premi Invio o tocca qui per crearlo.</span></span></button>` : '';
+  if (!mostrati.length && !aggiungi) return `<div class="vuoto"><b>${ui.quali === 'spenti' ? 'Nessun cliente disattivato' : 'Nessun cliente ' + (ui.quali === 'attivi' ? 'attivo' : '')}</b>${ui.quali === 'spenti' ? 'Quelli che spegni con l\'interruttore finiscono qui, pronti da riaccendere.' : 'Scrivi il nome qui sopra e premi Invio.'}</div>`;
+  return mostrati.map(riga).join('') + aggiungi;
+}
+function progetti() {
+  const cc = M.committentiAttivi(stato);
+  if (!cc.length) return benvenuto();
+  if (!comm(ui.tabProgetti) || comm(ui.tabProgetti).vuoto || comm(ui.tabProgetti).soloFatture) ui.tabProgetti = (cc.some(x => x.id === pref.committente) ? pref.committente : cc[0].id);
+  const { c, tutti } = progettiVisibili();
   return `<div class="testa"><div><p class="sopra">I clienti che segui: scegli quali compaiono quando registri</p><h1>Progetti</h1></div></div>
   <div class="filtri"><div class="segmenti">${cc.map(x => `<button data-az="tab-progetti" data-id="${x.id}" class="${x.id === c.id ? 'su' : ''}">${pallino(x.id)}${esc(x.nome)}</button>`).join('')}</div>
     <div class="segmenti">${[['attivi', 'Attivi', tutti.filter(p => p.attivo).length], ['spenti', 'Disattivati', tutti.filter(p => !p.attivo).length], ['tutti', 'Tutti', tutti.length]]
       .map(([v, nome, n]) => `<button data-az="quali-progetti" data-v="${v}" class="${ui.quali === v ? 'su' : ''}">${nome} <span class="muto num">${n}</span></button>`).join('')}</div></div>
   <section class="scheda ${classeC(c.id)}">
-    <form class="aggiungi" id="fNuovoProgetto"><input class="ingresso" id="nuovoProgetto" placeholder="Nuovo cliente o progetto per ${esc(c.nome)}…" autocomplete="off" enterkeyhint="done">
+    <form class="aggiungi" id="fNuovoProgetto"><input type="search" class="ingresso" id="nuovoProgetto" value="${esc(ui.cercaProgetti)}" placeholder="Cerca un cliente di ${esc(c.nome)}, o scrivine uno nuovo…" autocomplete="off" enterkeyhint="done">
       <button class="btn primario" type="submit">${ic('piu')}<span class="nascondi-tel">Aggiungi</span></button></form>
-    <div>${ordinati.map(riga).join('') || `<div class="vuoto"><b>${ui.quali === 'spenti' ? 'Nessun cliente disattivato' : 'Nessun cliente ' + (ui.quali === 'attivi' ? 'attivo' : '')}</b>${ui.quali === 'spenti' ? 'Quelli che spegni con l\'interruttore finiscono qui, pronti da riaccendere.' : 'Scrivi il nome qui sopra e premi Invio.'}</div>`}</div>
+    <div id="listaProgetti">${listaProgetti()}</div>
   </section>
-  <p class="piccolo muto" style="padding:14px 6px 0">Ogni cliente ha l'assistenza a ore. Se per lui fai anche un lavoro a corpo (una configurazione, un'offerta a prezzo fisso), aprilo e aggiungilo: resta dentro lo stesso cliente.</p>`;
+  <p class="piccolo muto" style="padding:14px 6px 0">Scrivi nella barra per cercare un cliente, anche tra i disattivati. Se non esiste, lo aggiungi da lì. Per un lavoro a corpo (una proposta, un'offerta a prezzo fisso) apri il cliente e premi «Aggiungi» in «Lavori a prezzo fisso».</p>`;
 }
 
 /* ---------- la pagina di un cliente: tutto quello che lo riguarda in un posto ---------- */
@@ -1207,7 +1220,7 @@ const AZIONI = {
   'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },
   importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
   'copia-tabella': b => esporta('tabella', b.dataset.p, b.dataset.mese), 'copia-riepilogo': b => esporta('riepilogo', b.dataset.p, b.dataset.mese), excel: b => esporta('excel', b.dataset.p, b.dataset.mese),
-  'tab-progetti': b => { ui.tabProgetti = b.dataset.id; disegna(); },
+  'tab-progetti': b => { ui.tabProgetti = b.dataset.id; ui.cercaProgetti = ''; disegna(); },
   'quali-progetti': b => { ui.quali = b.dataset.v; disegna(); },
   attiva: b => { const p = prog(b.dataset.id); salva('progetti', { ...p, attivo: !p.attivo }); disegna(); avvisa(p.attivo ? `${p.nome} disattivato` : `${p.nome} attivato`); },
   prepara: b => apriPrepara(b.dataset.c),
@@ -1287,21 +1300,30 @@ document.addEventListener('submit', e => {
   if (id === 'fCommittente') return salvaCommittente();
   if (id === 'fGit') return collega({ utente: $('#gUtente').value.trim(), repo: $('#gRepo').value.trim(), token: $('#gToken').value.trim() || git.token });
   if (id === 'fNuovoProgetto') {
-    const nome = $('#nuovoProgetto').value.trim(); if (!nome) return;
-    const p = M.nuovoProgetto(ui.tabProgetti, nome); salva('progetti', p); disegna(); $('#nuovoProgetto')?.focus();
-    avvisa(`${nome} creato`, { nome: 'Dettagli', fai: () => apriProgetto(p.id) });
+    const nome = $('#nuovoProgetto').value.trim();
+    if (!nome) { $('#nuovoProgetto').focus(); return avvisa('Scrivi prima il nome del cliente nella barra'); }
+    ui.cercaProgetti = nome;
+    const { uguale } = progettiVisibili();
+    if (uguale) return avvisa(uguale.attivo ? `${uguale.nome} esiste già` : `${uguale.nome} esiste già, è disattivato`,
+      uguale.attivo ? { nome: 'Apri', fai: () => vai('cliente', { id: uguale.id }) } : { nome: 'Riattiva', fai: () => { salva('progetti', { ...prog(uguale.id), attivo: true }); disegna(); } });
+    const p = M.nuovoProgetto(ui.tabProgetti, nome); salva('progetti', p); ui.cercaProgetti = ''; disegna(); $('#nuovoProgetto')?.focus();
+    avvisa(`${nome} aggiunto`, { nome: 'Apri', fai: () => vai('cliente', { id: p.id }) });
   }
 });
 function creaProgettoAlVolo() {
   const nome = $('#vNuovoProgetto').value.trim();
   if (!nome) { bozza.nuovoProgetto = false; return aggiornaFoglioVoce(); }
-  const p = M.nuovoProgetto(bozza.committente, nome); salva('progetti', p);
+  const gia = M.progettiDi(stato, bozza.committente).find(x => senzaAccenti(x.nome) === senzaAccenti(nome));        // niente doppioni
+  const p = gia ? { ...prog(gia.id), attivo: true } : M.nuovoProgetto(bozza.committente, nome);
+  if (!gia || !gia.attivo) salva('progetti', p);
+  if (gia) avvisa(`${gia.nome} esisteva già: uso quello`);
   bozza.progetto = p.id; bozza.nuovoProgetto = false; aggiornaFoglioVoce(); $('#vOre').focus();
 }
 
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.filtro === 'testo') { ui.f.testo = t.value; $('#risultati').innerHTML = risultati(); return; }
+  if (t.id === 'nuovoProgetto') { ui.cercaProgetti = t.value; $('#listaProgetti').innerHTML = listaProgetti(); return; }
   if (t.id === 'vOre' || t.id === 'vImporto') return aggiornaAnteprima();
   if (t.id === 'fImponibile') return ricalcolaFattura(true);
   if (t.id === 'fIva' || t.id === 'fBollo') { $('#fFattura').dataset.auto = ''; return ricalcolaFattura(false); }
