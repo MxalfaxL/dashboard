@@ -387,8 +387,28 @@ table.tab-dati { width: 100%; border-collapse: collapse; font-size: 14px; }
 /* ---------- finestrella "solo registra" (collegamento sul desktop) ---------- */
 body.solo .barra, body.solo .cima, body.solo .tab { display: none; }
 body.solo main { margin: 0; padding: 0; }
-body.solo .foglio { position: static; transform: none; width: 100%; max-height: none; min-height: 100dvh; border-radius: 0; box-shadow: none; animation: none; background: var(--piano); }
-body.solo .foglio > footer { position: sticky; bottom: 0; background: var(--piano); }
+/* la finestra è alta quanto lo schermo che ha: scorre solo la parte in mezzo (con la rotella), titolo e «Salva» restano fermi */
+body.solo .foglio { position: static; transform: none; width: 100%; max-height: none; height: 100dvh; border-radius: 0; box-shadow: none; animation: none; background: var(--piano); }
+body.solo .foglio .corpo-f { flex: 1; min-height: 0; align-content: start; padding: 6px 14px 12px; gap: 10px; }
+body.solo .foglio > header { padding: 11px 14px 4px; } body.solo .foglio > header h2 { font-size: 16px; }
+body.solo .foglio > footer { background: var(--piano); padding: 9px 14px; }
+body.solo .foglio > footer .btn.grande { padding: 9px 20px; font-size: 14px; }
+/* tutto più compatto: è una finestrella da tenere accanto al lavoro */
+body.solo { font-size: 13.5px; }
+body.solo .etichetta, body.solo .campo > span { font-size: 11.5px; margin-bottom: 4px !important; }
+body.solo .campo { gap: 0; }
+body.solo .btn { padding: 6px 11px; font-size: 13px; } body.solo .btn.tondo { width: 32px; height: 32px; padding: 0; }
+body.solo .campo input, body.solo .campo textarea, body.solo .ingresso { padding: 7px 10px; font-size: 14px; border-radius: 10px; }
+body.solo .campo input[type="date"] { min-height: 32px; } body.solo .campo textarea { min-height: 34px; }
+body.solo .quando { gap: 6px; }
+body.solo .segmenti.larghi button { padding: 6px 10px; font-size: 13.5px; }
+body.solo .chips { gap: 5px; } body.solo .chip { padding: 5px 10px; font-size: 13px; }
+body.solo .ore-riga { gap: 8px; } body.solo .ore-riga input { height: 42px; font-size: 24px; padding: 4px; }
+body.solo .ore-riga .btn.tondo { width: 36px; height: 36px; font-size: 19px; }
+body.solo .sotto-ore { margin-top: 6px !important; } body.solo .anteprima { font-size: 12px; min-height: 0; }
+body.solo .interruttore { transform: scale(.85); transform-origin: left center; margin-right: -6px; }
+body.solo .spunta { gap: 8px; font-size: 13px; }
+body.solo .voce { padding-top: 7px; padding-bottom: 7px; }
 body.solo .velo { display: none; }
 body.solo .foglio > header::before { display: none; }
 a.btn { text-decoration: none; }

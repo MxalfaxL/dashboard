@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.29-2';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29-2';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29-2';
+import * as M from './motore.js?v=2026.11.29-3';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29-3';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29-3';
 
-const VERSIONE_APP = '2026.11.29-2';
+const VERSIONE_APP = '2026.11.29-3';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -858,7 +858,7 @@ function apriVoce(dati = {}) {
       <div id="vModelliBlocco" hidden><div class="etichetta" style="margin-bottom:8px">Attività standard</div><div class="chips" id="vModelli"></div></div>
       <div class="pila" style="gap:8px"><div class="riga" style="align-items:flex-end"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(pre?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
           <label class="campo" id="vTicketCampo" style="flex:0 0 112px" hidden><span>Ticket</span><input id="vTicket" value="${esc(pre?.ticket || '')}" placeholder="N." autocomplete="off" enterkeyhint="done"></label></div></div>
-      <label class="campo"><span>Note</span><textarea id="vNote" rows="2" placeholder="Facoltative">${esc(pre?.note || '')}</textarea></label>
+      <label class="campo"><span>Note</span><textarea id="vNote" rows="${SOLO ? 1 : 2}" placeholder="Facoltative">${esc(pre?.note || '')}</textarea></label>
       <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
         <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${bozza.formazione}" data-az="v-formazione" id="vFormazione"></button>Formazione</label>
         <label class="campo" style="max-width:190px"><input id="vImporto" inputmode="decimal" placeholder="Importo a corpo €" value="${numero(pre?.importo)}" autocomplete="off" aria-label="Importo a corpo in euro"></label></div>
@@ -922,7 +922,7 @@ function aggiornaAnteprima() {
   if (ore) pezzi.push(ore < 1 || ore % 1 ? `${M.oreInMinuti(ore)} minuti` : `${h(ore)} ${ore === 1 ? 'ora' : 'ore'}`);
   if (importo != null) pezzi.push(`a corpo ${eur(importo)}`);
   else if (ore && p) pezzi.push(bozza.lavoro ? 'già comprese nel prezzo fisso' : `${eur(M.arrotonda(ore * M.tariffaDi(stato, p, bozza.formazione)))} a ${eur(M.tariffaDi(stato, p, bozza.formazione))}/h`);
-  el.textContent = pezzi.join(' · ') || (bozza.id ? '' : 'Non sai ancora quanto? Lasciale vuote, te lo ricordo io');
+  el.textContent = pezzi.join(' · ') || (bozza.id ? '' : SOLO ? 'Puoi lasciarle vuote' : 'Non sai ancora quanto? Lasciale vuote, te lo ricordo io');
 }
 function aggiornaSuggeriti() {
   const el = $('#vSuggeriti'); if (!el) return;
