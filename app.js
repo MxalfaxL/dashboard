@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.28-24';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.28-24';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.28-24';
+import * as M from './motore.js?v=2026.11.29';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29';
 
-const VERSIONE_APP = '2026.11.28-24';
+const VERSIONE_APP = '2026.11.29';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -444,7 +444,7 @@ function listaProgetti() {
     return `<div class="prog ${p.attivo ? '' : 'spento'} ${classeC(p.committente)}">
       <button type="button" class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="attiva" data-id="${p.id}" aria-label="${p.attivo ? 'Disattiva' : 'Attiva'} ${esc(p.nome)}"></button>
       <button type="button" class="corpo" data-az="apri-cliente" data-id="${p.id}"><b>${esc(M.etichettaProgetto(p))}</b>
-        <span class="piccolo tenue">A ore · ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}${p.sospeso ? ' · in sospeso' : ''}${p.attivo ? '' : ' · disattivato'}</span>
+        <span class="piccolo tenue">Tariffa ${eur(M.tariffaDi(stato, p))}/h${p.monteOre ? ` · pacchetto ${h(p.monteOre)} ore` : ''}${p.sospeso ? ' · in sospeso' : ''}${p.attivo ? '' : ' · disattivato'}</span>
         ${pastiglie ? `<span class="chips" style="gap:6px;margin-top:4px">${pastiglie}</span>` : ''}</button>
       <div class="numeri"><b class="num">${h(k.ore)} h</b> <span class="piccolo muto">${k.ultima ? '· ' + M.dataVicina(k.ultima).toLowerCase() : '· mai usato'}</span></div>
       <button type="button" class="btn piccolo nascondi-tel" data-az="apri-cliente" data-id="${p.id}">Apri</button></div>`;
@@ -464,7 +464,7 @@ function progetti() {
     <div class="segmenti">${[['attivi', 'Attivi', tutti.filter(p => p.attivo).length], ['spenti', 'Disattivati', tutti.filter(p => !p.attivo).length], ['tutti', 'Tutti', tutti.length]]
       .map(([v, nome, n]) => `<button data-az="quali-progetti" data-v="${v}" class="${ui.quali === v ? 'su' : ''}">${nome} <span class="muto num">${n}</span></button>`).join('')}</div></div>
   <section class="scheda ${classeC(c.id)}">
-    <form class="aggiungi" id="fNuovoProgetto"><input type="search" class="ingresso" id="nuovoProgetto" value="${esc(ui.cercaProgetti)}" placeholder="Cerca un cliente di ${esc(c.nome)}, o scrivine uno nuovo…" autocomplete="off" enterkeyhint="done">
+    <form class="aggiungi" id="fNuovoProgetto"><input type="search" class="ingresso" id="nuovoProgetto" value="${esc(ui.cercaProgetti)}" placeholder="Cerca o aggiungi un cliente…" autocomplete="off" enterkeyhint="done">
       <button class="btn primario" type="submit">${ic('piu')}<span class="nascondi-tel">Aggiungi</span></button></form>
     <div id="listaProgetti">${listaProgetti()}</div>
   </section>
@@ -524,6 +524,8 @@ const STATI_MESE = { vuoto: ['', '—'], chiuso: ['', 'Chiuso'], corso: ['corso'
   parziale: ['attesa', 'Fatturato in parte'], fatturato: ['bene', 'Fatturato'], sospeso: ['', 'In sospeso'] };
 function economia() {
   if (!M.committentiAttivi(stato).length && !M.committenti(stato).length) return benvenuto();
+  const anni = M.anniConDati(stato);
+  if (!anni.includes(ui.anno)) ui.anno = anni.at(-1);
   const e = M.economia(stato, ui.anno), t = e.totale, meseOggi = M.meseDi(M.oggi());
   const cc = M.committenti(stato).filter(c => !c.soloFatture || e.committenti[c.id].fatture || e.committenti[c.id].daIncassare);
   const attivi = cc.filter(c => !c.soloFatture);
@@ -583,8 +585,8 @@ function economia() {
   const fissi = M.prezziFissi(stato), elencoFatture = M.fatture(stato, { anno: ui.anno });
 
   return `<div class="testa"><div><p class="sopra">Cosa hai fatturato, cosa resta da fatturare e da incassare</p><h1>Economia</h1></div>
-      <div class="azioni"><div class="passo"><button data-az="anno-passo" data-n="-1" aria-label="Anno precedente">${ic('sx')}</button><span style="min-width:60px">${ui.anno}</span>
-        <button data-az="anno-passo" data-n="1" aria-label="Anno successivo">${ic('dx')}</button></div></div></div>
+      <div class="azioni"><div class="passo"><button data-az="anno-passo" data-n="-1" aria-label="Anno precedente" ${ui.anno <= anni[0] ? 'disabled' : ''}>${ic('sx')}</button><span style="min-width:60px">${ui.anno}</span>
+        <button data-az="anno-passo" data-n="1" aria-label="Anno successivo" ${ui.anno >= anni.at(-1) ? 'disabled' : ''}>${ic('dx')}</button></div></div></div>
   <div class="pila entra">
     <section class="scheda"><header><h2>Il ${ui.anno} in tutto</h2><span class="muto piccolo">${t.fatture} fatture emesse</span></header>
       <div class="terna incassi">
@@ -665,7 +667,7 @@ function apriMese(c, mese) {
       <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span>
       <span class="destra">${destraVoce(v, val)}</span></button>`; };
   const conto = (nome, v, forte = false) => v || forte ? `<div class="${forte ? 'forte' : ''}"><span>${nome}</span><b class="num">${eur(v)}</b></div>` : '';
-  apriFoglio(`<div class="foglio ${classeC(c)}" id="fMese" style="width:min(720px, calc(100vw - 32px))">${testaFoglio(`<span style="text-transform:capitalize">${M.nomeMese(mese)}</span> · ${esc(co.nome)}`)}
+  apriFoglio(`<div class="foglio ${classeC(c)}" id="fMese" style="--larg:720px">${testaFoglio(`<span style="text-transform:capitalize">${M.nomeMese(mese)}</span> · ${esc(co.nome)}`)}
     <div class="corpo-f">
       <div class="terna"><div><span>Ore del mese</span><b class="num">${h(tot.ore)}</b><small class="num">${M.oreInMinuti(tot.ore)} minuti</small></div>
         <div><span>Già fatturato</span><b class="num">${eur(x.fatturato)}</b></div><div><span>Da fatturare</span><b class="num">${eur(x.daFatturare)}</b></div></div>
@@ -709,7 +711,7 @@ function disegnaPrepara() {
       <button type="button" class="interruttore" role="switch" aria-checked="${acceso}" data-az="${azione}" data-k="${chiave}" aria-label="Metti in fattura"></button>
       <button type="button" class="descr" data-az="pr-copia-una" data-testo="${esc(descr)}" title="Tocca per copiare">${esc(descr)}</button>
       <span class="num">${q}</span><span class="num">${eur(prezzo)}</span><b class="num">${eur(importo)}</b></div>`;
-  apriFoglio(`<form class="foglio ${classeC(prepara.c)}" id="fPrepara" style="width:min(760px, calc(100vw - 32px))" novalidate>${testaFoglio('Prepara la fattura · ' + esc(k.co.nome))}
+  apriFoglio(`<form class="foglio ${classeC(prepara.c)}" id="fPrepara" style="--larg:760px" novalidate>${testaFoglio('Prepara la fattura · ' + esc(k.co.nome))}
     <div class="corpo-f">
       <label class="campo" style="max-width:240px"><span>Lavoro fatto fino al</span><input type="date" id="prFino" value="${prepara.finoA}"></label>
       <div><div class="sezione"><h3>Righe da copiare</h3><button type="button" class="btn piccolo" data-az="pr-copia" ${k.imponibile ? '' : 'disabled'}>${ic('copia')}Copia tutte</button></div>
@@ -1098,7 +1100,7 @@ function apriFattura(id, nuova = {}) {
           <div class="lista">${comprese.filter(v => v.progetto === pid).map(v => `<button type="button" class="voce" data-az="apri-voce" data-id="${v.id}" style="grid-template-columns:44px minmax(0,1fr) auto">
             <span class="muto piccolo num">${M.dataBreve(v.data).slice(0, 5)}</span><span class="testo" style="color:var(--ink)">${etichetteVoce(v)}${esc(v.descr || '')}</span><b class="num">${h(v.ore)} h</b></button>`).join('')}</div>`).join('')}</details>`
         : (f.righe || []).some(r => r.unita === 'HH') ? '<p class="piccolo muto">Le ore di questa fattura non corrispondono ad attività registrate in Dashboard.</p>' : ''}`;
-  apriFoglio(`<form class="foglio" id="fFattura" data-id="${id || ''}" data-c="${f.committente}" data-auto="${esistente ? '' : '1'}" style="width:min(680px, calc(100vw - 32px))" novalidate>${testaFoglio(id ? 'Fattura' + (f.numero ? ' n. ' + esc(f.numero) : '') : 'Aggiungi una fattura')}
+  apriFoglio(`<form class="foglio" id="fFattura" data-id="${id || ''}" data-c="${f.committente}" data-auto="${esistente ? '' : '1'}" style="--larg:680px" novalidate>${testaFoglio(id ? 'Fattura' + (f.numero ? ' n. ' + esc(f.numero) : '') : 'Aggiungi una fattura')}
     <div class="corpo-f">${dettaglio}
       <details class="piega" ${id ? '' : 'open'}><summary>${id ? 'Modifica i dati della fattura' : 'Dati della fattura'}</summary><div class="pila" style="gap:14px;margin-top:14px">
       <div class="segmenti larghi" id="fComm">${cc.map(c => `<button type="button" data-az="f-comm" data-id="${c.id}" class="${c.id === f.committente ? 'su' : ''}">${pallino(c.id)}${esc(c.nome)}</button>`).join('')}</div>
@@ -1286,7 +1288,7 @@ const AZIONI = {
   'v-modello': b => { $('#vDescr').value = b.textContent; $('#vOre').value || $('#vOre').focus(); },
   'vedi-senza-ore': () => { ui.f = { ...ui.f, senzaOre: true, committente: '', progetto: '', testo: '' }; vai('attivita'); },
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
-  'anno-passo': b => { ui.anno = String(Number(ui.anno) + Number(b.dataset.n)); disegna(); },
+  'anno-passo': b => { const anni = M.anniConDati(stato), nuovo = String(Number(ui.anno) + Number(b.dataset.n)); if (anni.includes(nuovo)) ui.anno = nuovo; disegna(); },
   importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
   'copia-tabella': b => esporta('tabella', b.dataset.p, b.dataset.mese), 'copia-riepilogo': b => esporta('riepilogo', b.dataset.p, b.dataset.mese), excel: b => esporta('excel', b.dataset.p, b.dataset.mese),
   'tab-progetti': b => { ui.tabProgetti = b.dataset.id; ui.cercaProgetti = ''; disegna(); },

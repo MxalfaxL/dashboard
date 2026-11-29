@@ -331,6 +331,9 @@ table.tab-dati { width: 100%; border-collapse: collapse; font-size: 14px; }
 .prog .corpo b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prog.spento .corpo, .prog.spento .numeri { opacity: .5; }
 .prog .numeri { text-align: right; white-space: nowrap; }
+.prog .corpo .stato { white-space: normal; text-align: left; border-radius: 12px; align-items: baseline; }
+.prog .corpo .stato::before { flex: none; transform: translateY(-1px); }
+.prog > .interruttore { align-self: start; margin-top: 3px; }
 .aggiungi { display: flex; gap: 8px; margin-bottom: 6px; }
 .aggiungi input { flex: 1; }
 
@@ -338,7 +341,7 @@ table.tab-dati { width: 100%; border-collapse: collapse; font-size: 14px; }
 .velo { position: fixed; inset: 0; background: rgba(8, 8, 8, .42); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 50; animation: appare .2s both; }
 @keyframes appare { from { opacity: 0; } }
 .foglio {
-  position: fixed; z-index: 51; left: 50%; top: 50%; width: min(540px, calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 32px));
+  position: fixed; z-index: 51; left: 50%; top: 50%; width: min(var(--larg, 540px), calc(100vw - 32px)); max-height: min(860px, calc(100dvh - 32px));
   transform: translate(-50%, -50%); background: var(--carta); border-radius: 26px; box-shadow: var(--ombra-alta);
   display: flex; flex-direction: column; animation: sale .32s var(--molla) both; margin: 0;
 }
@@ -414,9 +417,16 @@ a.btn { text-decoration: none; }
   .tab .piu svg { width: 26px; height: 26px; stroke-width: 2.2; }
   .tab .piu:active { transform: scale(.94); }
   .testa { margin-bottom: 18px; } .in-tutto { text-align: left; margin: 0; }
-  .terna { gap: 6px; } .terna > div { padding: 10px; } .terna b { font-size: 17px; }
+  /* su telefono i riquadri dei numeri vanno uno sotto l'altro: etichetta a sinistra, numero a destra */
+  .terna { grid-template-columns: minmax(0, 1fr); gap: 6px; } .terna b { font-size: 18px; }
+  .terna:not(.incassi):not(.quattro) > div { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; padding: 11px 14px; }
+  .terna:not(.incassi):not(.quattro) > div small { grid-column: 1 / -1; }
+  .terna.incassi > div { padding: 14px; } .terna.incassi > div > b { font-size: 24px; }
+  .terna.quattro > div { padding: 12px 14px; }
   .riga-f { grid-template-columns: 42px minmax(0, 1fr) auto; } .riga-f.senza { grid-template-columns: minmax(0, 1fr) auto; }
   .riga-f > span { display: none; } .riga-f.testa-f { display: none; }
+  .riga-f { grid-template-columns: 42px minmax(0, 1fr) auto auto; } .riga-f.senza { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .riga-f:not(.testa-f) > span:first-of-type { display: block; color: var(--ink-3); font-size: 13px; }
   .scheda { padding: 18px; border-radius: 18px; } .scorri { margin: 0 -18px; padding: 0 18px; }
   .g2, .g3 { grid-template-columns: minmax(0, 1fr); } .griglia, .pila { gap: 12px; }
   .eroe { grid-template-columns: minmax(0, 1fr); padding: 22px; gap: 22px; }

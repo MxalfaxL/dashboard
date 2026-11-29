@@ -257,6 +257,13 @@ export function serieMesi(stato, fino = meseDi(oggi()), n = 12) {
   return righe;
 }
 
+/* Gli anni in cui c'è qualcosa (attività o fatture), dal primo all'anno di oggi. */
+export function anniConDati(stato, rif = oggi()) {
+  const anni = [...lista(stato.voci).map(v => v.data), ...lista(stato.fatture).map(f => f.data || '')].filter(Boolean).map(d => Number(d.slice(0, 4)));
+  const ora = Number(rif.slice(0, 4)), primo = Math.min(ora, ...anni);
+  return Array.from({ length: ora - primo + 1 }, (_, i) => String(primo + i));
+}
+
 /* I progetti di un committente, in ordine alfabetico (con `ultima` = data dell'ultima attività). */
 export function progettiDi(stato, committente, { soloAttivi = false } = {}) {
   const ultima = {};
@@ -399,6 +406,7 @@ export function economia(stato, anno, rif = oggi()) {
   const mesi = Array.from({ length: 12 }, (_, i) => `${anno}-${due(i + 1)}`);
   const perMese = Object.fromEntries(mesi.map(m => [m, {}]));
   const cella = (m, c) => perMese[m][c] ||= { ore: 0, maturato: 0, fatturato: 0, daFatturare: 0, sospeso: 0 };
+  const attuale = anno === rif.slice(0, 4);          // l'anno in corso mostra tutto quello che è ancora aperto, anche degli anni prima
 
   for (const v of lista(stato.voci)) {
     const c = stato.progetti[v.progetto]?.committente;
@@ -406,8 +414,8 @@ export function economia(stato, anno, rif = oggi()) {
     const val = valoreVoce(stato, v), dal = stato.committenti[c].contiDal;
     const nonFatturata = !v.fattura && val > 0 && (!dal || meseDi(v.data) >= dal) && v.data <= rif;
     const sospesa = nonFatturata && !!stato.progetti[v.progetto].sospeso, aperta = nonFatturata && !sospesa;
-    if (aperta) conto(c).daFatturare += val;
-    if (sospesa) conto(c).sospeso += val;
+    if (aperta && (attuale || v.data.startsWith(anno))) conto(c).daFatturare += val;
+    if (sospesa && (attuale || v.data.startsWith(anno))) conto(c).sospeso += val;
     if (!v.data.startsWith(anno)) continue;
     const x = cella(meseDi(v.data), c);
     x.ore += v.ore || 0; x.maturato += val;
@@ -416,12 +424,12 @@ export function economia(stato, anno, rif = oggi()) {
   }
   for (const p of lista(stato.progetti)) {
     if (!esiste(stato.committenti[p.committente])) continue;
-    for (const l of lavoriDi(p)) conto(p.committente).daFatturareFissi += contiLavoro(stato, p, l).daFatturare;
+    if (attuale) for (const l of lavoriDi(p)) conto(p.committente).daFatturareFissi += contiLavoro(stato, p, l).daFatturare;
   }
   for (const f of lista(stato.fatture)) {
     if (!esiste(stato.committenti[f.committente])) continue;
     const tot = totaleFattura(f), k = conto(f.committente);
-    if (!f.pagata) { k.daIncassare += tot; k.daIncassareNetto += f.imponibile || 0; k.daIncassareIva += (f.iva || 0) + (f.bollo || 0); }
+    if (!f.pagata && (attuale || (f.data || '').startsWith(anno))) { k.daIncassare += tot; k.daIncassareNetto += f.imponibile || 0; k.daIncassareIva += (f.iva || 0) + (f.bollo || 0); }
     if (!(f.data || '').startsWith(anno)) continue;
     k.imponibile += f.imponibile || 0; k.iva += f.iva || 0; k.bollo += f.bollo || 0; k.altro += f.altro || 0; k.totale += tot; k.fatture++;
     const orarie = Math.min(f.imponibile || 0, (f.righe || []).filter(r => r.unita === 'HH').reduce((s, r) => s + (r.importo || 0), 0));

@@ -252,3 +252,11 @@ test('da inserire nel file del committente: solo per chi lo chiede, finché non 
   s = M.metti(s, 'voci', { ...s.voci.v3, inserita: true }, 9);
   assert.deepEqual(M.voci(s, { daInserire: true }).map(v => v.id), ['v6', 'v4']);
 });
+
+test('economia di un anno passato: solo quello che è di quell\'anno; gli anni con dati', () => {
+  const s = statoProva();
+  const e25 = M.economia(s, '2025', '2026-11-28');
+  assert.equal(e25.totale.daFatturare, 0); assert.equal(e25.totale.daIncassare, 0); assert.equal(e25.totale.sospeso, 0);
+  assert.deepEqual(M.anniConDati(s, '2026-11-28'), ['2026']);
+  assert.deepEqual(M.anniConDati(s, '2028-01-10'), ['2026', '2027', '2028']);
+});
