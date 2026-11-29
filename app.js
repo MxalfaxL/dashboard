@@ -1,12 +1,17 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.29-3';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29-3';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29-3';
+import * as M from './motore.js?v=2026.11.29-4';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29-4';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29-4';
 
-const VERSIONE_APP = '2026.11.29-3';
+const VERSIONE_APP = '2026.11.29-4';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
-if (SOLO) document.body.classList.add('solo');
+if (SOLO) {
+  document.body.classList.add('solo');
+  // La finestrella si dà da sola la sua misura: Chrome non sempre rispetta quella chiesta dal collegamento.
+  // In una scheda normale del browser la richiesta viene ignorata, ed è giusto così.
+  try { if (Math.abs(outerWidth - 420) > 2 || Math.abs(outerHeight - 690) > 2) resizeTo(420, 690); } catch { /* pazienza */ }
+}
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
