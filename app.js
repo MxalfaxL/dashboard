@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.29';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29';
+import * as M from './motore.js?v=2026.11.29-2';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29-2';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29-2';
 
-const VERSIONE_APP = '2026.11.29';
+const VERSIONE_APP = '2026.11.29-2';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) document.body.classList.add('solo');
 
@@ -50,6 +50,7 @@ const K = { stato: 'dashboard.stato', git: 'dashboard.github', mod: 'dashboard.m
 let stato = M.normalizza(leggiJson(K.stato));
 let git = { utente: 'MxalfaxL', repo: 'dashboard-dati', token: '', ...(leggiJson(K.git) || {}) };
 let pref = { tema: 'auto', animazioni: true, committente: null, conImporti: true, ...(leggiJson(K.pref) || {}) };
+pref.conImporti = true;                       // gli importi si vedono sempre (prima c'era un interruttore)
 const modificati = new Set(leggiJson(K.mod) || []);
 const salvaStato = () => archivio.scrivi(K.stato, JSON.stringify(stato));
 const salvaMod = () => archivio.scrivi(K.mod, JSON.stringify([...modificati]));
@@ -202,7 +203,7 @@ function home() {
   <div class="pila entra">
     ${promemoria()}
     <div class="griglia g2">${cc.map(schedaCommittente).join('')}</div>
-    <div class="griglia g2">
+    <div class="griglia g2 sett">
       <section class="scheda settimana"><header style="margin:0"><h2>Questa settimana</h2><b class="num">${h(oreSettimana)} ore</b></header>
         <div class="colonne">${colonne}</div>
         <div class="piccolo muto">${oreOggi ? 'Oggi ' + h(oreOggi) + ' ore.' : 'Oggi ancora niente.'} Tocca un giorno per vedere cosa hai fatto.</div></section>
@@ -398,8 +399,7 @@ function risultati() {
           <button class="btn" data-az="copia-riepilogo" ${elenco.length ? '' : 'disabled'} title="Copia un riepilogo a parole">${ic('testo')}Riepilogo</button>
           <button class="btn primario" data-az="excel" ${elenco.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></div>
       <div class="riga" style="margin-top:16px;justify-content:space-between;align-items:flex-start;gap:16px">
-        <div class="chips">${perProgetto.map(([id, t]) => `<button class="chip ${classeC(prog(id)?.committente)} ${ui.f.progetto === id ? 'su' : ''}" data-az="filtra-progetto-qui" data-id="${id}">${pallino(prog(id)?.committente)}${esc(M.etichettaProgetto(prog(id)))} <b class="num">${t.ore ? h(t.ore) + ' h' : eur(t.valore)}</b></button>`).join('')}</div>
-        <label class="spunta piccolo tenue" style="white-space:nowrap"><button type="button" class="interruttore" role="switch" aria-checked="${pref.conImporti}" data-az="importi"></button>Importi</label></div>
+        <div class="chips">${perProgetto.map(([id, t]) => `<button class="chip ${classeC(prog(id)?.committente)} ${ui.f.progetto === id ? 'su' : ''}" data-az="filtra-progetto-qui" data-id="${id}">${pallino(prog(id)?.committente)}${esc(M.etichettaProgetto(prog(id)))} <b class="num">${t.ore ? h(t.ore) + ' h' : eur(t.valore)}</b></button>`).join('')}</div></div>
     </section>
     ${lista || `<div class="scheda vuoto" style="margin-top:16px"><b>Nessuna attività</b>Cambia periodo o filtri, oppure registra delle ore.</div>`}`;
 }
@@ -513,7 +513,7 @@ function cliente(id) {
         <button class="btn piccolo" data-az="copia-riepilogo" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('testo')}Riepilogo</button>
         <button class="btn piccolo" data-az="excel" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></header>
       ${visibili.map(g => { const t = M.totali(stato, g.voci), daF = M.arrotonda(g.voci.filter(v => aperte.includes(v)).reduce((s, v) => s + M.valoreVoce(stato, v), 0));
-        return `<div class="sezione"><h3>${M.nomeMese(g.mese)} <span class="muto" style="font-weight:500;text-transform:none;letter-spacing:0">· ${daF ? 'da fatturare ' + eur(daF) : p.sospeso ? 'in sospeso' : t.valore ? 'tutto fatturato' : 'niente da fatturare'}</span></h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
+        return `<div class="sezione"><h3>${M.nomeMese(g.mese)} <span class="muto dopo">${daF ? 'da fatturare ' + eur(daF) : p.sospeso ? 'in sospeso' : t.valore ? 'tutto fatturato' : 'niente da fatturare'}</span></h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
         <div class="lista">${g.voci.map(riga).join('')}</div>`; }).join('') || '<div class="niente">Ancora nessuna attività. Usa «+ Ore» qui sopra.</div>'}
     </section>
   </div>`;
@@ -592,7 +592,7 @@ function economia() {
       <div class="terna incassi">
         ${[['Fatturato netto', 'i tuoi compensi', t.imponibile, t.incassatoNetto, t.daIncassareNetto],
            ['IVA e bollo', `IVA ${eur(t.iva)} · bollo ${eur(t.bollo)}`, t.iva + t.bollo, t.incassatoIva, t.daIncassareIva],
-           ['Fatturato totale', 'netto + IVA e bollo' + (t.altro ? ' + rimborsi ' + eur(t.altro) : ''), t.totale, t.incassato, t.daIncassare]]
+           ['Fatturato totale', t.altro ? 'compresi rimborsi ' + eur(t.altro) : 'netto + IVA e bollo', t.totale, t.incassato, t.daIncassare]]
           .map(([nome, sotto, valore, inc, da]) => `<div><span>${nome}</span><b class="num">${eur(valore)}</b><small class="num">${sotto}</small>
             <div class="avanza fine" style="--c:var(--bene);margin:10px 0 8px"><i style="width:${valore ? Math.min(100, inc / valore * 100).toFixed(1) : 0}%"></i></div>
             <div class="coppia"><span>Incassato</span><b class="num">${eur(inc)}</b></div>
@@ -1113,7 +1113,8 @@ function apriFattura(id, nuova = {}) {
       <label class="campo"><span>Note</span><textarea id="fNote" rows="2">${esc(f.note || '')}</textarea></label>
       </div></details>
       <div class="riga" style="justify-content:space-between;gap:16px;flex-wrap:wrap"><label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!f.pagata}" data-az="commuta" id="fPagata"></button>Pagata</label>
-        <label class="campo" style="max-width:190px"><input type="date" id="fDataPag" value="${f.dataPagamento || ''}" aria-label="Data del pagamento"></label></div>
+        <span class="riga" style="gap:10px"><span class="piccolo tenue" style="white-space:nowrap">Data del pagamento</span>
+          <label class="campo" style="width:170px;flex:none"><input type="date" id="fDataPag" value="${f.dataPagamento || ''}" aria-label="Data del pagamento"></label></span></div>
     </div>
     <footer>${id ? `<button type="button" class="btn pericolo" data-az="f-elimina">${ic('cestino')}<span class="nascondi-tel">Elimina</span></button>` : ''}<span class="spazio"></span>
       <button type="button" class="btn" data-az="chiudi">Chiudi</button><button class="btn primario grande" type="submit">Salva</button></footer></form>`);
@@ -1289,7 +1290,6 @@ const AZIONI = {
   'vedi-senza-ore': () => { ui.f = { ...ui.f, senzaOre: true, committente: '', progetto: '', testo: '' }; vai('attivita'); },
   'periodo-passo': b => { const n = Number(b.dataset.n); if (ui.f.periodo === 'mese') ui.f.mese = M.spostaMesi(ui.f.mese, n); else ui.f.anno = String(Number(ui.f.anno) + n); disegna(); },
   'anno-passo': b => { const anni = M.anniConDati(stato), nuovo = String(Number(ui.anno) + Number(b.dataset.n)); if (anni.includes(nuovo)) ui.anno = nuovo; disegna(); },
-  importi: () => { pref.conImporti = !pref.conImporti; salvaPref(); disegna(); },
   'copia-tabella': b => esporta('tabella', b.dataset.p, b.dataset.mese), 'copia-riepilogo': b => esporta('riepilogo', b.dataset.p, b.dataset.mese), excel: b => esporta('excel', b.dataset.p, b.dataset.mese),
   'tab-progetti': b => { ui.tabProgetti = b.dataset.id; ui.cercaProgetti = ''; disegna(); },
   'quali-progetti': b => { ui.quali = b.dataset.v; disegna(); },
