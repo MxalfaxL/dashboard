@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.30';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.30';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.30';
+import * as M from './motore.js?v=2026.11.30-2';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.30-2';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.30-2';
 
-const VERSIONE_APP = '2026.11.30';
+const VERSIONE_APP = '2026.11.30-2';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) {
   document.body.classList.add('solo');
@@ -897,8 +897,9 @@ function aggiornaFoglioVoce() {
       <span class="muto" style="font-weight:450;font-size:14px">· ${esc(comm(scelto.committente)?.nome || '')}</span></span><button type="button" class="btn piccolo chiaro" data-az="v-sblocca">Cambia cliente</button>`;
   $('#vProgetti').className = 'chips ' + classeC(bozza.committente);
   $('#vProgetti').innerHTML = lista.map(p => `<button type="button" class="chip ${p.id === bozza.progetto ? 'su' : ''}" data-az="v-progetto" data-id="${p.id}">${esc(M.etichettaProgetto(p))}</button>`).join('') +
-    (bozza.nuovoProgetto ? `<input class="ingresso" id="vNuovoProgetto" placeholder="Nome del nuovo progetto, poi Invio" style="flex:1 1 220px;padding:8px 13px;border-radius:999px" enterkeyhint="done">`
-      : `<button type="button" class="chip tratto" data-az="v-nuovo-progetto">${ic('piu')}Nuovo</button>`);
+    (bozza.nuovoProgetto ? `<input class="ingresso" id="vNuovoProgetto" placeholder="Cerca un cliente, o scrivine uno nuovo" autocomplete="off" style="flex:1 1 220px;padding:8px 13px;border-radius:999px" enterkeyhint="done">
+        <div class="trovati" id="vTrovati"></div>`
+      : `<button type="button" class="chip tratto" data-az="v-nuovo-progetto">${ic('piu')}Altro cliente</button>`);
   if (bozza.nuovoProgetto) $('#vNuovoProgetto').focus();
   const aperti = scelto ? M.lavoriDi(scelto).filter(l => !l.finito || l.id === bozza.lavoro) : [];
   if (!aperti.some(l => l.id === bozza.lavoro)) bozza.lavoro = null;
@@ -1389,19 +1390,28 @@ document.addEventListener('submit', e => {
     avvisa(`${nome} aggiunto`, { nome: 'Apri', fai: () => vai('cliente', { id: p.id }) });
   }
 });
+const stessoNome = (p, q) => senzaAccenti(p.nome) === q || senzaAccenti(M.etichettaProgetto(p)) === q;
 function creaProgettoAlVolo() {
   const nome = $('#vNuovoProgetto').value.trim();
   if (!nome) { bozza.nuovoProgetto = false; return aggiornaFoglioVoce(); }
-  const gia = M.progettiDi(stato, bozza.committente).find(x => senzaAccenti(x.nome) === senzaAccenti(nome));        // niente doppioni
-  const p = gia ? { ...prog(gia.id), attivo: true } : M.nuovoProgetto(bozza.committente, nome);
-  if (!gia || !gia.attivo) salva('progetti', p);
-  if (gia) avvisa(`${gia.nome} esisteva già: uso quello`);
-  bozza.progetto = p.id; bozza.nuovoProgetto = false; aggiornaFoglioVoce(); $('#vOre').focus();
+  const gia = M.progettiDi(stato, bozza.committente).find(x => stessoNome(x, senzaAccenti(nome)));        // niente doppioni
+  const p = gia ? prog(gia.id) : M.nuovoProgetto(bozza.committente, nome);          // se esiste ma è disattivato resta com'è
+  if (!gia) salva('progetti', p);
+  bozza.progetto = p.id; bozza.lavoro = gia ? M.ultimoLavoro(stato, p) : null; bozza.nuovoProgetto = false; aggiornaFoglioVoce(); $('#vOre').focus();
+}
+/* Mentre si scrive: i clienti del committente che contengono quel testo, attivi o no. */
+function cercaProgettiAlVolo() {
+  const dove = $('#vTrovati'); if (!dove) return;
+  const scritto = $('#vNuovoProgetto').value.trim(), q = senzaAccenti(scritto);
+  const trovati = q ? M.progettiDi(stato, bozza.committente).filter(p => senzaAccenti(p.nome).includes(q) || senzaAccenti(M.etichettaProgetto(p)).includes(q)) : [];
+  dove.innerHTML = !q ? '' : trovati.slice(0, 8).map(p => `<button type="button" class="chip ${p.attivo ? '' : 'spento'}" data-az="v-progetto" data-id="${p.id}">${esc(M.etichettaProgetto(p))}${p.attivo ? '' : '<small>disattivato</small>'}</button>`).join('')
+    + (trovati.some(p => stessoNome(p, q)) ? '' : `<span class="piccolo muto">${trovati.length ? 'Oppure premi' : 'Nessun cliente con questo nome: premi'} Invio per aggiungere «${esc(scritto)}»</span>`);
 }
 
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.filtro === 'testo') { ui.f.testo = t.value; $('#risultati').innerHTML = risultati(); return; }
+  if (t.id === 'vNuovoProgetto') return cercaProgettiAlVolo();
   if (t.id === 'nuovoProgetto') { ui.cercaProgetti = t.value; $('#listaProgetti').innerHTML = listaProgetti(); return; }
   if (t.id === 'vOre' || t.id === 'vImporto') return aggiornaAnteprima();
   if (t.id === 'fImponibile') return ricalcolaFattura(true);
