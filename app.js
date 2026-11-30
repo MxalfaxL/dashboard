@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.29-4';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.29-4';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.29-4';
+import * as M from './motore.js?v=2026.11.30';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.30';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.11.30';
 
-const VERSIONE_APP = '2026.11.29-4';
+const VERSIONE_APP = '2026.11.30';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) {
   document.body.classList.add('solo');
@@ -389,9 +389,13 @@ function risultati() {
   const perProgetto = Object.entries(tot.progetti).sort((a, b) => b[1].ore - a[1].ore || b[1].valore - a[1].valore);
   const giorni = [];
   for (const v of elenco) { if (giorni.at(-1)?.data !== v.data) giorni.push({ data: v.data, voci: [] }); giorni.at(-1).voci.push(v); }
-  const lista = giorni.map(g => `<section class="giorno"><header><span>${M.dataLunga(g.data, g.data.slice(0, 4) !== M.oggi().slice(0, 4))}</span>
+  // quando si guardano più mesi insieme, ogni mese comincia con la sua fascia
+  const meseDi = g => g.data.slice(0, 7), piuMesi = new Set(giorni.map(meseDi)).size > 1;
+  const stacco = m => { const t = M.totali(stato, elenco.filter(v => v.data.startsWith(m)));
+    return `<div class="stacco-mese"><h3>${M.nomeMese(m)}</h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>`; };
+  const lista = giorni.map((g, i) => `${piuMesi && meseDi(g) !== (i ? meseDi(giorni[i - 1]) : '') ? stacco(meseDi(g)) : ''}<section class="giorno"><header><span>${M.dataLunga(g.data, g.data.slice(0, 4) !== M.oggi().slice(0, 4))}</span>
       <span class="num">${h(M.arrotonda(g.voci.reduce((s, v) => s + (v.ore || 0), 0)))} h</span></header>
-      <div class="scheda lista" style="padding:6px 18px">${g.voci.map(rigaVoceGiorno).join('')}</div></section>`).join('');
+      <div class="lista tessere sul-piano">${g.voci.map(rigaVoceGiorno).join('')}</div></section>`).join('');
   const blocco = ui.f.daInserire && elenco.length ? `<div class="scheda promemoria blu" style="margin-bottom:16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
       <span>Attività ancora da inserire. Aprine una per spegnere «Da inserire», oppure segnale tutte insieme.</span>
       <button class="btn primario" data-az="segna-inserite">Segna tutte come inserite</button></div>` : '';
@@ -518,8 +522,8 @@ function cliente(id) {
         <button class="btn piccolo" data-az="copia-riepilogo" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('testo')}Riepilogo</button>
         <button class="btn piccolo" data-az="excel" data-p="${id}" data-mese="${filtro}" ${tutte.length ? '' : 'disabled'}>${ic('giu')}Excel</button></div></header>
       ${visibili.map(g => { const t = M.totali(stato, g.voci), daF = M.arrotonda(g.voci.filter(v => aperte.includes(v)).reduce((s, v) => s + M.valoreVoce(stato, v), 0));
-        return `<div class="sezione"><h3>${M.nomeMese(g.mese)} <span class="muto dopo">${daF ? 'da fatturare ' + eur(daF) : p.sospeso ? 'in sospeso' : t.valore ? 'tutto fatturato' : 'niente da fatturare'}</span></h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
-        <div class="lista">${g.voci.map(riga).join('')}</div>`; }).join('') || '<div class="niente">Ancora nessuna attività. Usa «+ Ore» qui sopra.</div>'}
+        return `<div class="sezione mese"><h3>${M.nomeMese(g.mese)} <span class="muto dopo">${daF ? 'da fatturare ' + eur(daF) : p.sospeso ? 'in sospeso' : t.valore ? 'tutto fatturato' : 'niente da fatturare'}</span></h3><b class="num">${h(t.ore)} ore${t.valore ? ' · ' + eur(t.valore) : ''}</b></div>
+        <div class="lista tessere">${g.voci.map(riga).join('')}</div>`; }).join('') || '<div class="niente">Ancora nessuna attività. Usa «+ Ore» qui sopra.</div>'}
     </section>
   </div>`;
 }
