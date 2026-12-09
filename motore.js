@@ -4,7 +4,7 @@
    Stato:
      committenti { id: {id, nome, colore, tariffa, tariffaFormazione, iva, bollo, contiDal, conMinuti, conTicket, conInserimento,
                         rigaFattura, rigaFormazione, rigaCorpo, righePerMese, soloFatture, ordine, t} }
-     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso, rigaPerAttivita, attivitaStandard,
+     progetti    { id: {id, committente, nome, dettaglio, tariffa, tariffaFormazione, monteOre, monteDal, attivo, sospeso, contatti, rigaPerAttivita, attivitaStandard,
                         lavori: [{id, nome, importo, finito, tranche: [{id, importo, data, pagata, nota}]}], note, t} }
                  Un progetto è un cliente: ha sempre l'assistenza a ore e, se servono, uno o più lavori a
                  prezzo fisso (`lavori`). Una voce con `lavoro` va su quel lavoro, senza va a ore.
@@ -351,6 +351,11 @@ export function daFatturare(stato, committente, finoA) {
 
 /* Le righe da copiare in fattura: una per cliente e tariffa (ore × prezzo), più una per ogni importo a corpo.
    Il testo segue il modello del committente: {cliente} {ore} {minuti}. */
+/* Un progetto «a contatti» (es. «Demo e lead») raccoglie le attività fatte per aziende che non sono clienti:
+   ogni attività dice per chi era (`contatto`). In fattura: una riga per contatto col modello del committente,
+   oppure, con `rigaPerAttivita`, una riga per contatto e attività. */
+export const aContatti = p => !!(p?.contatti || p?.rigaPerAttivita);
+
 export function righeFattura(stato, committente, elenco) {
   const c = stato.committenti[committente] || {}, gruppi = new Map(), aCorpo = [], singole = [];
   const maiuscola = x => x[0].toUpperCase() + x.slice(1);
@@ -363,7 +368,7 @@ export function righeFattura(stato, committente, elenco) {
   for (const v of elenco) {
     const p = stato.progetti[v.progetto];
     if (v.importo != null) {
-      aCorpo.push({ descrizione: (p?.rigaPerAttivita ? [v.contatto, v.descr] : [p?.nome, v.descr]).filter(Boolean).join(' - ') || p?.nome || '', quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
+      aCorpo.push({ descrizione: (aContatti(p) ? [v.contatto || p?.nome, v.descr] : [p?.nome, v.descr]).filter(Boolean).join(' - ') || p?.nome || '', quantita: 1, unita: '', prezzo: v.importo, importo: v.importo, voci: [v.id], progetto: v.progetto });
       continue;
     }
     const tariffa = tariffaDi(stato, p, v.formazione);
@@ -374,14 +379,15 @@ export function righeFattura(stato, committente, elenco) {
       r.quantita = arrotonda(r.quantita + (v.ore || 0)); r.importo = arrotonda(r.quantita * tariffa); r.voci.push(v.id);
       continue;
     }
-    const k = `${v.progetto}|${tariffa}|${v.formazione ? 'f' : ''}|${c.righePerMese ? meseDi(v.data) : ''}`;
-    const g = gruppi.get(k) || { progetto: v.progetto, tariffa, formazione: !!v.formazione, ore: 0, voci: [], mesi: new Set(), primo: v.data };
+    const chi = aContatti(p) ? (v.contatto || '').trim() : '';            // progetto a contatti: una riga per contatto
+    const k = `${v.progetto}|${chi.toLowerCase()}|${tariffa}|${v.formazione ? 'f' : ''}|${c.righePerMese ? meseDi(v.data) : ''}`;
+    const g = gruppi.get(k) || { progetto: v.progetto, chi, tariffa, formazione: !!v.formazione, ore: 0, voci: [], mesi: new Set(), primo: v.data };
     g.ore += v.ore || 0; g.voci.push(v.id); g.mesi.add(meseDi(v.data)); gruppi.set(k, g);
   }
   const orarie = [...gruppi.values()].map(g => {
     const p = stato.progetti[g.progetto]; g.ore = arrotonda(g.ore);
     const modello = g.formazione ? (c.rigaFormazione || 'Formazione - Cliente {cliente}') : (c.rigaFattura || 'Consulenza - Cliente {cliente}');
-    return { descrizione: testo(modello, p, g), quantita: g.ore, unita: 'HH', prezzo: g.tariffa, importo: arrotonda(g.ore * g.tariffa), voci: g.voci, progetto: g.progetto, primo: g.primo };
+    return { descrizione: testo(modello, g.chi ? { nome: g.chi } : p, g), quantita: g.ore, unita: 'HH', prezzo: g.tariffa, importo: arrotonda(g.ore * g.tariffa), voci: g.voci, progetto: g.progetto, primo: g.primo };
   }).sort((a, b) => c.righePerMese ? a.primo.slice(0, 7).localeCompare(b.primo.slice(0, 7)) || b.importo - a.importo : b.importo - a.importo || a.descrizione.localeCompare(b.descrizione, 'it'));
   return [...orarie.map(({ primo, ...r }) => r), ...singole, ...aCorpo];
 }

@@ -244,6 +244,18 @@ test('cliente con una riga di fattura per ogni attività (demo e lead)', () => {
   assert.deepEqual(righe.map(r => [r.descrizione, r.quantita, r.unita, r.prezzo, r.importo]), [['Rossi - Demo CRM', 1.5, 'HH', 20, 30], ['Bianchi - Demo Books', 1, 'HH', 20, 20]]);
 });
 
+test('demo e lead con una riga per contatto, col modello del committente', () => {
+  let s = statoProva();
+  s = M.metti(s, 'progetti', { ...M.nuovoProgetto('beta', 'Demo e lead'), id: 'lead', contatti: true }, 2);
+  s = M.metti(s, 'voci', { id: 'l1', data: '2026-11-04', progetto: 'lead', ore: 1, importo: null, contatto: 'Rossi', descr: 'Demo', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'l2', data: '2026-11-06', progetto: 'lead', ore: 2, importo: null, contatto: 'Bianchi', descr: 'Call', note: '' }, 2);
+  s = M.metti(s, 'voci', { id: 'l3', data: '2026-11-17', progetto: 'lead', ore: 0.5, importo: null, contatto: 'rossi', descr: 'Call', note: '' }, 2);   // stesso contatto: si sommano
+  const righe = M.righeFattura(s, 'beta', M.daFatturare(s, 'beta').filter(v => v.progetto === 'lead'));
+  assert.deepEqual(righe.map(r => [r.quantita, r.importo, r.voci.length]), [[2, 40, 1], [1.5, 30, 2]]);
+  assert.ok(righe[0].descrizione.includes('Bianchi') && righe[1].descrizione.includes('Rossi') && !righe[0].descrizione.includes('Demo e lead'));
+  assert.equal(M.aContatti(s.progetti.lead), true); assert.equal(M.aContatti(s.progetti.demo), false);
+});
+
 test('da inserire nel file del committente: solo per chi lo chiede, finché non la segni', () => {
   let s = statoProva();
   assert.deepEqual(M.daInserire(s), []);

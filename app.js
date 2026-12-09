@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.11.30-2';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.11.30-2';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.11.30-2';
+import * as M from './motore.js?v=2026.12.09';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.12.09';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.12.09';
 
-const VERSIONE_APP = '2026.11.30-2';
+const VERSIONE_APP = '2026.12.09';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) {
   document.body.classList.add('solo');
@@ -863,7 +863,7 @@ function apriVoce(dati = {}) {
           <button type="button" class="btn tondo" data-az="v-ore" data-n="0.5" aria-label="Mezz'ora in più">+</button></div>
         <div class="sotto-ore" style="margin-top:10px"><div class="chips">${[0.5, 1, 2, 4, 8].map(n => `<button type="button" class="chip" data-az="v-ore-fisse" data-n="${n}">${h(n)}</button>`).join('')}</div>
           <span class="anteprima num" id="vAnteprima"></span></div></div>
-      <label class="campo" id="vContattoCampo" hidden><span>Contatto</span><input id="vContatto" value="${esc(pre?.contatto || '')}" placeholder="Per chi era: il nome dell'azienda" autocomplete="off" enterkeyhint="next"></label>
+      <label class="campo" id="vContattoCampo" hidden><span>Contatto</span><input id="vContatto" value="${esc(pre?.contatto || '')}" placeholder="Per chi era: il nome dell'azienda" autocomplete="off" enterkeyhint="next" list="vContattiNoti"><datalist id="vContattiNoti"></datalist></label>
       <div id="vModelliBlocco" hidden><div class="etichetta" style="margin-bottom:8px">Attività standard</div><div class="chips" id="vModelli"></div></div>
       <div class="pila" style="gap:8px"><div class="riga" style="align-items:flex-end"><label class="campo"><span>Attività</span><input id="vDescr" value="${esc(pre?.descr || '')}" placeholder="Cosa hai fatto" autocomplete="off" enterkeyhint="done"></label>
           <label class="campo" id="vTicketCampo" style="flex:0 0 112px" hidden><span>Ticket</span><input id="vTicket" value="${esc(pre?.ticket || '')}" placeholder="N." autocomplete="off" enterkeyhint="done"></label></div></div>
@@ -909,9 +909,12 @@ function aggiornaFoglioVoce() {
     aperti.map(l => `<button type="button" class="chip ${l.id === bozza.lavoro ? 'su' : ''}" data-az="v-lavoro" data-id="${l.id}">${esc(l.nome)} <span class="muto" style="font-weight:450">· prezzo fisso</span></button>`).join('') : '';
   $('#vTicketCampo').hidden = !comm(bozza.committente)?.conTicket && !$('#vTicket').value;
   $('#vInseritaBlocco').hidden = !comm(bozza.committente)?.conInserimento;
-  $('#vContattoCampo').hidden = !scelto?.rigaPerAttivita && !$('#vContatto').value;
+  $('#vContattoCampo').hidden = !M.aContatti(scelto) && !$('#vContatto').value;
+  // i contatti già usati su questo progetto, così lo stesso lead si scrive sempre uguale
+  $('#vContattiNoti').innerHTML = M.aContatti(scelto) ? [...new Set(M.voci(stato, { progetto: scelto.id }).map(v => (v.contatto || '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'it')).map(n => `<option value="${esc(n)}">`).join('') : '';
   const modelli = scelto?.attivitaStandard || [];
-  $('#vModelliBlocco').hidden = !modelli.length && !scelto?.rigaPerAttivita;
+  $('#vModelliBlocco').hidden = !modelli.length && !M.aContatti(scelto);
   $('#vModelli').innerHTML = modelli.map(m => `<button type="button" class="chip" data-az="v-modello">${esc(m)}</button>`).join('')
     + `<button type="button" class="chip tratto" data-az="v-modello-nuovo" title="Scrivi l'attività qui sotto, poi tocca qui per tenerla nell'elenco">${ic('piu')}Aggiungi all'elenco</button>`;
   aggiornaAnteprima(); aggiornaSuggeriti();
@@ -995,6 +998,7 @@ function apriProgetto(id, nuovo = {}) {
       <label class="campo"><span>Note</span><textarea id="pNote" rows="2">${esc(p.note || '')}</textarea></label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.attivo}" data-az="commuta" id="pAttivo"></button>Attivo: compare quando registri le ore</label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.sospeso}" data-az="commuta" id="pSospeso"></button>In sospeso: segno le ore, ma decido dopo come fatturarle</label>
+      <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${M.aContatti(p)}" data-az="commuta" id="pContatti"></button>Demo e lead: ogni attività ha il suo contatto, e in fattura esce una riga per contatto</label>
       <label class="spunta"><button type="button" class="interruttore" role="switch" aria-checked="${!!p.rigaPerAttivita}" data-az="commuta" id="pRigaAtt"></button>In fattura una riga per ogni attività (contatto e descrizione)</label>
       <label class="campo"><span>Attività standard, una per riga (facoltative)</span><textarea id="pStandard" rows="3" placeholder="Es. Demo Zoho CRM">${esc((p.attivitaStandard || []).join('\n'))}</textarea></label>
     </div>
@@ -1011,6 +1015,7 @@ function salvaProgetto(inSilenzio = false) {
     tariffa: M.leggiEuro($('#pTariffa').value), tariffaFormazione: M.leggiEuro($('#pTariffaF').value),
     monteOre: M.leggiEuro($('#pMonte').value), monteDal: $('#pMonteDal').value || null,
     note: $('#pNote').value.trim(), attivo: $('#pAttivo').getAttribute('aria-checked') === 'true', sospeso: $('#pSospeso').getAttribute('aria-checked') === 'true', rigaPerAttivita: $('#pRigaAtt').getAttribute('aria-checked') === 'true',
+    contatti: $('#pContatti').getAttribute('aria-checked') === 'true' || $('#pRigaAtt').getAttribute('aria-checked') === 'true',
     attivitaStandard: $('#pStandard').value.split('\n').map(x => x.trim()).filter(Boolean) };
   if (M.canonico({ ...p, t: 0 }) !== M.canonico({ ...base, t: 0 }) || !id) salva('progetti', p);
   ui.tabProgetti = p.committente;
