@@ -256,6 +256,24 @@ test('demo e lead con una riga per contatto, col modello del committente', () =>
   assert.equal(M.aContatti(s.progetti.lead), true); assert.equal(M.aContatti(s.progetti.demo), false);
 });
 
+test('il quadro di un cliente: ore e lavori a prezzo fisso separati, fatturato e incassato', () => {
+  let s = statoProva();
+  let q = M.quadroCliente(s, s.progetti.a81);
+  assert.deepEqual([q.ore, q.valoreOre, q.valore, q.daFatturareOre, q.oreDaFatturare, q.attivitaDaFatturare, q.daFatturareLavori, q.daFatturare, q.fatturato], [6, 150, 150, 150, 6, 2, 0, 150, 0]);
+  s = M.metti(s, 'fatture', { id: 'f1', committente: 'alfa', numero: '1', data: '2026-11-01', imponibile: 50, pagata: true }, 2);
+  s = M.metti(s, 'voci', { ...s.voci.v1, fattura: 'f1' }, 2);
+  q = M.quadroCliente(s, s.progetti.a81);
+  assert.deepEqual([q.daFatturareOre, q.oreDaFatturare, q.fatturatoOre, q.oreFatturate, q.incassato, q.daIncassare], [100, 4, 50, 2, 50, 0]);
+  q = M.quadroCliente(s, s.progetti.tir);            // lavoro da 4.600: due tranche fatturate, una pagata
+  assert.deepEqual([q.ore, q.valoreOre, q.lavori, q.valoreLavori, q.valore, q.daFatturareLavori, q.daFatturare, q.fatturato, q.incassato, q.daIncassare], [6, 0, 1, 4600, 4600, 0, 0, 4600, 2000, 2600]);
+  s = M.metti(s, 'progetti', { ...s.progetti.tir, lavori: [...s.progetti.tir.lavori, { id: 'l2', nome: 'Extra', importo: 900, finito: false, tranche: [{ id: 't3', importo: 300, pagata: false }] }] }, 3);
+  q = M.quadroCliente(s, s.progetti.tir);
+  assert.deepEqual([q.lavori, q.valoreLavori, q.daFatturareLavori, q.lavoriDaFatturare, q.daFatturare, q.fatturato], [2, 5500, 600, 1, 600, 4900]);
+  s = M.metti(s, 'progetti', { ...s.progetti.a81, sospeso: true }, 3);
+  q = M.quadroCliente(s, s.progetti.a81);
+  assert.deepEqual([q.daFatturareOre, q.sospeso, q.oreSospese], [0, 100, 4]);
+});
+
 test('da inserire nel file del committente: solo per chi lo chiede, finché non la segni', () => {
   let s = statoProva();
   assert.deepEqual(M.daInserire(s), []);

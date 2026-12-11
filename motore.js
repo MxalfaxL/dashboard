@@ -316,6 +316,31 @@ export function contiProgetto(stato, p) {
   return out;
 }
 
+/* Il quadro di un cliente: quanto lavoro in tutto, quanto resta da fatturare (ore di assistenza e lavori a prezzo fisso,
+   tenuti separati), quanto è già finito in fattura e quanto è stato incassato. */
+export function quadroCliente(stato, p) {
+  const sue = lista(stato.voci).filter(v => v.progetto === p.id), val = v => valoreVoce(stato, v), ore = v => v.ore || 0;
+  const somma = (elenco, f) => arrotonda(elenco.reduce((s, v) => s + f(v), 0));
+  const idAperte = new Set(daFatturare(stato, p.committente).filter(v => v.progetto === p.id).map(v => v.id));
+  const aperte = sue.filter(v => idAperte.has(v.id)), fatturate = sue.filter(v => v.fattura);
+  const pagate = fatturate.filter(v => stato.fatture[v.fattura]?.pagata);
+  const sospese = p.sospeso ? sue.filter(v => !v.fattura && val(v) > 0) : [];
+  const lavori = lavoriDi(p).map(l => contiLavoro(stato, p, l)), deiLavori = campo => arrotonda(lavori.reduce((s, l) => s + l[campo], 0));
+  const q = {
+    ore: somma(sue, ore), valoreOre: somma(sue, val), lavori: lavori.length, valoreLavori: deiLavori('importo'),
+    daFatturareOre: somma(aperte, val), oreDaFatturare: somma(aperte, ore), attivitaDaFatturare: aperte.length,
+    daFatturareLavori: deiLavori('daFatturare'), lavoriDaFatturare: lavori.filter(l => l.daFatturare > 0).length,
+    sospeso: somma(sospese, val), oreSospese: somma(sospese, ore),
+    fatturatoOre: somma(fatturate, val), oreFatturate: somma(fatturate, ore), fatturatoLavori: arrotonda(deiLavori('incassato') + deiLavori('inAttesa')),
+    incassato: arrotonda(somma(pagate, val) + deiLavori('incassato')),
+  };
+  q.valore = arrotonda(q.valoreOre + q.valoreLavori);
+  q.daFatturare = arrotonda(q.daFatturareOre + q.daFatturareLavori);
+  q.fatturato = arrotonda(q.fatturatoOre + q.fatturatoLavori);
+  q.daIncassare = arrotonda(q.fatturato - q.incassato);
+  return q;
+}
+
 /* Su cosa andavano le ultime ore di un progetto: l'id del lavoro (se è ancora aperto) oppure null = a ore. */
 export function ultimoLavoro(stato, p) {
   const ultima = voci(stato, { progetto: p.id })[0];

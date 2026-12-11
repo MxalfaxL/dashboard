@@ -1,10 +1,10 @@
 /* Dashboard — interfaccia e orchestrazione.
    Ogni modifica si salva subito sul dispositivo e, dopo 600 ms, sul repository privato dei dati. */
-import * as M from './motore.js?v=2026.12.09';
-import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.12.09';
-import { creaXlsx, scarica } from './xlsx.js?v=2026.12.09';
+import * as M from './motore.js?v=2026.12.11';
+import { creaSincro, allinea, ErroreGit } from './sincro.js?v=2026.12.11';
+import { creaXlsx, scarica } from './xlsx.js?v=2026.12.11';
 
-const VERSIONE_APP = '2026.12.09';
+const VERSIONE_APP = '2026.12.11';
 const SOLO = new URLSearchParams(location.search).has('registra');   // la finestrella del collegamento sul desktop
 if (SOLO) {
   document.body.classList.add('solo');
@@ -487,8 +487,8 @@ function cliente(id) {
   const c = comm(p.committente), k = M.contiProgetto(stato, p), mese = M.meseDi(M.oggi());
   const tutte = M.voci(stato, { progetto: id }), delMese = M.totali(stato, tutte.filter(v => M.meseDi(v.data) === mese));
   const aperte = M.daFatturare(stato, p.committente).filter(v => v.progetto === id);          // le stesse voci (stessi oggetti) di `tutte`
-  const daFatt = M.arrotonda(aperte.reduce((s, v) => s + M.valoreVoce(stato, v), 0));
   const lavori = M.lavoriDi(p).map(l => ({ progetto: p, lavoro: l, ...M.contiLavoro(stato, p, l) }));
+  const q = M.quadroCliente(stato, p), plurale = (n, uno, tanti) => `${n} ${n === 1 ? uno : tanti}`;
   const monte = p.monteOre ? schedaMonte({ p, ...k }) : '';
   const gruppi = [];
   for (const v of tutte) { const m = M.meseDi(v.data); if (gruppi.at(-1)?.mese !== m) gruppi.push({ mese: m, voci: [] }); gruppi.at(-1).voci.push(v); }
@@ -505,12 +505,22 @@ function cliente(id) {
       <div class="azioni"><button class="btn grande" data-az="apri-progetto" data-id="${id}">Modifica</button>
         <button class="btn primario grande" data-az="nuova" data-c="${p.committente}" data-p="${id}">${ic('piu')}Ore</button></div></div>
   <div class="pila entra ${classeC(p.committente)}">
-    <div class="terna quattro">
-      <div><span>Ore in tutto</span><b class="num">${h(k.ore)}</b><small>${k.ultima ? 'ultima: ' + M.dataVicina(k.ultima).toLowerCase() : 'nessuna attività'}</small></div>
-      <div><span>A ${M.nomeMese(mese, false)}</span><b class="num">${h(delMese.ore)} ore</b><small class="num">${eur(delMese.valore)}</small></div>
-      <div><span>Assistenza a ore</span><b class="num">${eur(k.valore)}</b><small class="num">${h(k.oreAOre)} ore a ${eur(M.tariffaDi(stato, p))}/h</small></div>
-      ${p.sospeso ? `<div><span>In sospeso</span><b class="num">${eur(M.totali(stato, tutte.filter(v => !v.fattura)).valore)}</b><small>fuori dal da fatturare</small></div>`
-        : `<div><span>Da fatturare</span><b class="num">${eur(daFatt)}</b><small>${aperte.length ? aperte.length + ' attività' : 'tutto fatturato'}</small></div>`}
+    <div class="quadro">
+      <h3 class="fascia">In tutto</h3>
+      <div class="terna quattro tre">
+        <div><span>Lavoro in tutto</span><b class="num">${eur(q.valore)}</b><small class="num">${q.lavori ? `${eur(q.valoreOre)} a ore · ${eur(q.valoreLavori)} a prezzo fisso` : `tutto a ore, a ${eur(M.tariffaDi(stato, p))}/h`}</small></div>
+        <div><span>Ore in tutto</span><b class="num">${h(q.ore)}</b><small class="num">${k.ultima ? `ultima: ${M.dataVicina(k.ultima).toLowerCase()} · ${h(delMese.ore)} ore a ${M.nomeMese(mese, false)}` : 'nessuna attività'}</small></div>
+        <div><span>Lavori a prezzo fisso</span><b class="num">${q.lavori}</b><small class="num">${q.lavori ? eur(q.valoreLavori) + ' in tutto' : 'nessuno finora'}</small></div>
+      </div>
+      <h3 class="fascia">Da fatturare</h3>
+      <div class="terna quattro tre">
+        <div class="${q.daFatturare ? 'manca' : ''}"><span>Da fatturare in tutto</span><b class="num">${eur(q.daFatturare)}</b><small>${q.daFatturareOre && q.daFatturareLavori ? 'ore di assistenza + lavori a prezzo fisso' : q.daFatturareOre ? 'solo ore di assistenza' : q.daFatturareLavori ? 'solo lavori a prezzo fisso' : q.sospeso ? 'le ore sono in sospeso' : 'niente: è tutto fatturato'}</small></div>
+        ${p.sospeso ? `<div><span>Ore in sospeso</span><b class="num">${eur(q.sospeso)}</b><small class="num">${h(q.oreSospese)} ore · fuori dal da fatturare</small></div>`
+          : `<div><span>Ore di assistenza</span><b class="num">${eur(q.daFatturareOre)}</b><small class="num">${q.attivitaDaFatturare ? `${h(q.oreDaFatturare)} ore · ${plurale(q.attivitaDaFatturare, 'attività', 'attività')}` : 'tutte fatturate'}</small></div>`}
+        <div><span>Lavori a prezzo fisso</span><b class="num">${eur(q.daFatturareLavori)}</b><small>${q.lavoriDaFatturare ? 'su ' + plurale(q.lavoriDaFatturare, 'lavoro', 'lavori') : q.lavori ? 'tutti fatturati' : 'nessun lavoro'}</small></div>
+      </div>
+      <div class="gia"><span>Già fatturato <b class="num">${eur(q.fatturato)}</b>${q.oreFatturate ? ` <small class="num">di cui ${h(q.oreFatturate)} ore</small>` : ''}</span>
+        <span>Incassato <b class="num">${eur(q.incassato)}</b></span><span>Da incassare <b class="num">${eur(q.daIncassare)}</b></span></div>
     </div>
     <section class="scheda"><header><h2>Lavori a prezzo fisso</h2><button class="btn piccolo" data-az="nuovo-lavoro" data-p="${id}">${ic('piu')}Aggiungi</button></header>
       ${lavori.length || monte ? `<div class="griglia g2">${lavori.map(schedaFisso).join('')}${monte}</div>`
